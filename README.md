@@ -31,6 +31,8 @@ MotoCare starts with an empty garage. Add only the motorcycles and records you w
 
 The methodology and official references behind the model-agnostic starter schedule are documented in [Starter maintenance template sources](docs/MAINTENANCE_TEMPLATE_SOURCES.md).
 
+Product lessons from Honda RoadSync and Yamaha Y-Connect, including why MotoCare does not directly sync with either service, are documented in [Connected motorcycle app research](docs/CONNECTED_MOTORCYCLE_RESEARCH.md).
+
 ## Install
 
 Download the [latest MotoCare APK](https://github.com/vectorlogic-dev/motorcycle-maintenance/releases/latest/download/MotoCare.apk) on a device running Android 8.0 or later. Android may ask you to allow installs from the browser or file manager used to open the APK.
