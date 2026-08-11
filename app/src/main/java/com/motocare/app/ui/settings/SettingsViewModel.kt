@@ -20,7 +20,7 @@ data class SettingsUiState(
     val theme: String = "SYSTEM",
     val notificationsEnabled: Boolean = false,
     val staleOdometerDays: Int = 14,
-    val defaultParkingCentavos: Long = 3_500,
+    val defaultParkingCentavos: Long = 4_000,
     val defaultFuelPriceCentavos: Long = 7_000,
     val motorcycles: List<MotorcycleEntity> = emptyList(),
     val notificationDisabledMotorcycleIds: Set<Long> = emptySet(),

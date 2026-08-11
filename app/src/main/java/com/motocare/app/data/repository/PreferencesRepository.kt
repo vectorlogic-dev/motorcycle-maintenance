@@ -38,7 +38,7 @@ class PreferencesRepository @Inject constructor(@param:ApplicationContext privat
     val currency: Flow<String> = context.dataStore.data.map { it[Keys.currency] ?: "PHP" }
     val distanceUnit: Flow<String> = context.dataStore.data.map { it[Keys.distanceUnit] ?: "km" }
     val dateFormat: Flow<String> = context.dataStore.data.map { it[Keys.dateFormat] ?: "dd/MM/yyyy" }
-    val defaultParkingCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultParkingCentavos] ?: 3_500L }
+    val defaultParkingCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultParkingCentavos] ?: 4_000L }
     val defaultFuelPriceCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultFuelPriceCentavos] ?: 7_000L }
     val staleOdometerDays: Flow<Int> = context.dataStore.data.map { it[Keys.staleOdometerDays] ?: 14 }
     val theme: Flow<String> = context.dataStore.data.map { it[Keys.theme] ?: "SYSTEM" }

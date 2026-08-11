@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updated the default quick-entry parking expense to PHP 40
+
 ## 1.0.4 - 2026-07-31
 
 - Added an editable calendar date for each motorcycle's initial odometer reading

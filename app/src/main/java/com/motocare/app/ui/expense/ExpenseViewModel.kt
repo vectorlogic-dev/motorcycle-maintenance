@@ -23,7 +23,7 @@ import javax.inject.Inject
 data class ExpenseUiState(
     val motorcycle: MotorcycleEntity? = null,
     val expenses: List<ExpenseEntity> = emptyList(),
-    val defaultParkingCentavos: Long = 3_500,
+    val defaultParkingCentavos: Long = 4_000,
     val isLoading: Boolean = true,
 ) {
     val todayTotalCentavos: Long get() = expenses.filter { it.dateEpochDay == LocalDate.now().toEpochDay() }.sumOf { it.amountCentavos }
