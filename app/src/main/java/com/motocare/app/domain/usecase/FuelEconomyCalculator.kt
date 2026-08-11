@@ -22,6 +22,10 @@ class FuelEconomyCalculator @Inject constructor() {
                 val cost = intervalEntries.sumOf { it.totalCostCentavos }
                 if (distance > 0 && litres > 0.0) {
                     segments += FuelEconomySegment(
+                        fromEntryId = previous.id,
+                        toEntryId = current.id,
+                        fromEpochDay = previous.dateEpochDay,
+                        toEpochDay = current.dateEpochDay,
                         fromOdometerKm = previous.odometerKm,
                         toOdometerKm = current.odometerKm,
                         litres = litres,
@@ -36,6 +40,12 @@ class FuelEconomyCalculator @Inject constructor() {
         val totalLitres = segments.sumOf { it.litres }
         val monthly = entries.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.dateEpochDay)).toString() }
             .mapValues { (_, values) -> values.sumOf { it.totalCostCentavos } }
+        val monthlyEconomy = segments.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.toEpochDay)).toString() }
+            .mapValues { (_, values) ->
+                val distance = values.sumOf { it.toOdometerKm - it.fromOdometerKm }
+                val litres = values.sumOf { it.litres }
+                distance / litres
+            }
         return FuelSummary(
             segments = segments,
             averageKmPerLitre = if (totalDistance > 0 && totalLitres > 0) totalDistance / totalLitres else null,
@@ -45,6 +55,7 @@ class FuelEconomyCalculator @Inject constructor() {
                 segments.sumOf { it.costPerKmCentavos * (it.toOdometerKm - it.fromOdometerKm) } / totalDistance
             } else null,
             monthlySpendingCentavos = monthly,
+            monthlyEconomyKmPerLitre = monthlyEconomy,
         )
     }
 }

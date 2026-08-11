@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -33,6 +35,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -49,6 +56,7 @@ import com.motocare.app.ui.components.MotoCareRecordActions
 import com.motocare.app.data.local.entity.FuelEntryEntity
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,6 +97,49 @@ fun FuelScreen(
                     icon = Icons.Outlined.LocalGasStation,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
+            }
+            if (state.entries.isNotEmpty()) item {
+                val months = (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }
+                val economyValues = months.map { state.summary.monthlyEconomyKmPerLitre[it.toString()] }
+                val spendingValues = months.map { (state.summary.monthlySpendingCentavos[it.toString()] ?: 0L).toDouble() }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    FuelTrendChart(
+                        title = "Six-month fuel economy",
+                        months = months,
+                        values = economyValues,
+                        valueLabel = { "%.1f km/L".format(it) },
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                    FuelTrendChart(
+                        title = "Six-month fuel spending",
+                        months = months,
+                        values = spendingValues,
+                        valueLabel = { it.toLong().asPeso() },
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (state.summary.segments.isNotEmpty()) item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Calculated full-tank intervals", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Partial fills are included between the two full-tank entries shown for each result.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    state.summary.segments.sortedByDescending { it.toEpochDay }.take(6).forEach { segment ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("${"%.1f".format(segment.kilometresPerLitre)} km/L", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${LocalDate.ofEpochDay(segment.fromEpochDay).asDisplayDate()} → ${LocalDate.ofEpochDay(segment.toEpochDay).asDisplayDate()} • " +
+                                        "${segment.toOdometerKm - segment.fromOdometerKm} km • ${"%.2f".format(segment.litres)} L",
+                                )
+                                Text("Fuel cost ${segment.costPerKmCentavos.toLong().asPeso()}/km", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
             }
             if (state.entries.isEmpty()) item {
                 MotoCareEmptyState(
@@ -134,6 +185,45 @@ fun FuelScreen(
             onConfirm = { viewModel.delete(entry); deleteTarget = null },
             onDismiss = { deleteTarget = null },
         )
+    }
+}
+
+@Composable
+private fun FuelTrendChart(
+    title: String,
+    months: List<YearMonth>,
+    values: List<Double?>,
+    valueLabel: (Double) -> String,
+    color: Color,
+) {
+    val maxValue = values.filterNotNull().maxOrNull()?.coerceAtLeast(0.01) ?: 0.0
+    val description = months.indices.joinToString(", ") { index ->
+        "${months[index].format(DateTimeFormatter.ofPattern("MMM yyyy"))}: ${values[index]?.let(valueLabel) ?: "no calculation"}"
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            if (maxValue == 0.0) {
+                Text("No calculated data in this period", modifier = Modifier.semantics { contentDescription = "$title. $description" })
+            } else {
+                Canvas(Modifier.fillMaxWidth().height(110.dp).semantics { contentDescription = "$title. $description" }) {
+                    val slotWidth = size.width / values.size.coerceAtLeast(1)
+                    val barWidth = slotWidth * 0.55f
+                    values.forEachIndexed { index, value ->
+                        if (value == null || value <= 0) return@forEachIndexed
+                        val barHeight = size.height * (value / maxValue).toFloat()
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(index * slotWidth + (slotWidth - barWidth) / 2, size.height - barHeight),
+                            size = Size(barWidth, barHeight),
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                    months.forEach { Text(it.format(DateTimeFormatter.ofPattern("MMM")), style = MaterialTheme.typography.labelSmall) }
+                }
+            }
+        }
     }
 }
 

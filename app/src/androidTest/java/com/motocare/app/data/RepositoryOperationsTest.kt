@@ -33,6 +33,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class RepositoryOperationsTest {
@@ -97,6 +99,53 @@ class RepositoryOperationsTest {
         assertEquals(6, schedules.size)
         assertEquals(6, schedules.count { it.isEditableTemplate && it.source == "RESEARCH_STARTER_V1" })
         assertEquals(11_500L, schedules.single { it.name == "Engine oil change" }.nextDueOdometerKm)
+    }
+
+    @Test
+    fun maintenanceRepository_restoresInactiveAndPermanentDeletePreservesServiceRecord() = runTest {
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Daily bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val maintenance = MaintenanceRepository(database.maintenanceDao())
+        val scheduleId = maintenance.add(MaintenanceScheduleEntity(motorcycleId = motorcycleId, name = "Oil"))
+        val serviceId = ServiceRepository(database).add(
+            ServiceRecordEntity(motorcycleId = motorcycleId, serviceEpochDay = 20_000, odometerKm = 10),
+            setOf(scheduleId),
+            emptyList(),
+        )
+
+        maintenance.deactivate(scheduleId)
+        assertEquals(emptyList<MaintenanceScheduleEntity>(), maintenance.observeActive(motorcycleId).first())
+        assertEquals("Oil", maintenance.observeInactive(motorcycleId).first().single().name)
+
+        maintenance.restore(scheduleId)
+        assertEquals("Oil", maintenance.observeActive(motorcycleId).first().single().name)
+
+        maintenance.deactivate(scheduleId)
+        maintenance.deletePermanently(scheduleId)
+        assertEquals(emptyList<MaintenanceScheduleEntity>(), maintenance.observeInactive(motorcycleId).first())
+        assertEquals(serviceId, ServiceRepository(database).observe(motorcycleId).first().single().id)
+        assertTrue(ServiceRepository(database).itemIds(serviceId).isEmpty())
+    }
+
+    @Test
+    fun parkingExpense_canBeUndoneByInsertedId() = runTest {
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Daily bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val expenses = ExpenseRepository(database.expenseDao())
+        val expenseId = expenses.addParking(motorcycleId, 4_000)
+        assertEquals(4_000L, expenses.observe(motorcycleId).first().single().amountCentavos)
+
+        expenses.deleteById(expenseId)
+
+        assertTrue(expenses.observe(motorcycleId).first().isEmpty())
     }
 
     @Test
@@ -432,5 +481,109 @@ class RepositoryOperationsTest {
 
         assertTrue(failure.isFailure)
         assertEquals("Keep me", repository.get(existingId)?.name)
+    }
+
+    @Test
+    fun portableBackup_roundTripsAccessibleReceiptAndProvidesPreview() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Portable bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val receipt = File.createTempFile("motocare-receipt-", ".txt", context.cacheDir)
+        val backup = File.createTempFile("motocare-portable-", ".zip", context.cacheDir)
+        receipt.outputStream().use { it.write("receipt contents".toByteArray()) }
+        ExpenseRepository(database.expenseDao()).add(
+            ExpenseEntity(
+                motorcycleId = motorcycleId,
+                dateEpochDay = 20_000,
+                category = "PARKING",
+                amountCentavos = 4_000,
+                receiptUri = Uri.fromFile(receipt).toString(),
+            ),
+        )
+        val backups = BackupRepository(context, database)
+
+        try {
+            val result = backups.writePortable(Uri.fromFile(backup))
+            val preview = backups.inspectBackup(Uri.fromFile(backup))
+            assertEquals(1, result.attachmentCount)
+            assertEquals(0, result.missingAttachmentCount)
+            assertEquals(1, preview.attachmentCount)
+            assertEquals(1, preview.motorcycleCount)
+
+            backups.restoreBackup(Uri.fromFile(backup), preview.kind)
+
+            val restoredUri = requireNotNull(ExpenseRepository(database.expenseDao()).observe(motorcycleId).first().single().receiptUri)
+            assertTrue(restoredUri.startsWith("content://com.motocare.app.files/"))
+            val restoredText = context.contentResolver.openInputStream(Uri.parse(restoredUri))?.bufferedReader()?.use { it.readText() }
+            assertEquals("receipt contents", restoredText)
+        } finally {
+            receipt.delete()
+            backup.delete()
+        }
+    }
+
+    @Test
+    fun portableBackup_reportsMissingMediaAndClearsUnavailableReferenceOnRestore() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Portable bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        ExpenseRepository(database.expenseDao()).add(
+            ExpenseEntity(
+                motorcycleId = motorcycleId,
+                dateEpochDay = 20_000,
+                category = "PARKING",
+                amountCentavos = 4_000,
+                receiptUri = "content://missing.motocare.test/receipt",
+            ),
+        )
+        val backup = File.createTempFile("motocare-portable-missing-", ".zip", context.cacheDir)
+        val backups = BackupRepository(context, database)
+
+        try {
+            val result = backups.writePortable(Uri.fromFile(backup))
+            val preview = backups.inspectBackup(Uri.fromFile(backup))
+            assertEquals(0, result.attachmentCount)
+            assertEquals(1, result.missingAttachmentCount)
+            assertEquals(1, preview.missingAttachmentCount)
+
+            backups.restoreBackup(Uri.fromFile(backup), preview.kind)
+
+            assertEquals(null, ExpenseRepository(database.expenseDao()).observe(motorcycleId).first().single().receiptUri)
+        } finally {
+            backup.delete()
+        }
+    }
+
+    @Test
+    fun portableBackup_rejectsUnsafeArchivePathWithoutReplacingData() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val existingId = repository.add(
+            MotorcycleEntity(
+                name = "Keep me", manufacturer = "Honda", model = "BeAT",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val backup = File.createTempFile("motocare-unsafe-", ".zip", context.cacheDir)
+        ZipOutputStream(backup.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("../outside.txt"))
+            zip.write("unsafe".toByteArray())
+            zip.closeEntry()
+        }
+
+        try {
+            val failure = runCatching { BackupRepository(context, database).inspectBackup(Uri.fromFile(backup)) }
+            assertTrue(failure.isFailure)
+            assertEquals("Keep me", repository.get(existingId)?.name)
+        } finally {
+            backup.delete()
+        }
     }
 }

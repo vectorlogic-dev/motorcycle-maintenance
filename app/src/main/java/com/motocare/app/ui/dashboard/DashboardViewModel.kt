@@ -97,7 +97,7 @@ class DashboardViewModel @Inject constructor(
     motorcycles: MotorcycleRepository,
     odometers: OdometerRepository,
     maintenance: MaintenanceRepository,
-    expensesRepository: ExpenseRepository,
+    private val expensesRepository: ExpenseRepository,
     fuelRepository: FuelRepository,
     serviceRepository: ServiceRepository,
     complianceRepository: ComplianceRepository,
@@ -168,5 +168,19 @@ class DashboardViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardUiState())
 
+    val defaultParkingCentavos = preferences.defaultParkingCentavos
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 4_000L)
+
     fun selectMotorcycle(id: Long) = viewModelScope.launch { preferences.selectMotorcycle(id) }
+
+    fun addParking(onResult: (Result<Long>) -> Unit) = viewModelScope.launch {
+        val motorcycle = uiState.value.selected
+        if (motorcycle == null) {
+            onResult(Result.failure(IllegalStateException("Select a motorcycle first.")))
+            return@launch
+        }
+        onResult(runCatching { expensesRepository.addParking(motorcycle.id, defaultParkingCentavos.value) })
+    }
+
+    fun undoParking(expenseId: Long) = viewModelScope.launch { expensesRepository.deleteById(expenseId) }
 }

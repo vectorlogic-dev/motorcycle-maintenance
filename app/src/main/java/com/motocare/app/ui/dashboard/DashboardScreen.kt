@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TwoWheeler
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -37,12 +38,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +72,7 @@ import com.motocare.app.util.asPeso
 import kotlin.math.max
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,21 +83,26 @@ fun DashboardScreen(
     onMaintenance: () -> Unit,
     onAddService: () -> Unit,
     onAddFuel: () -> Unit,
-    onAddParking: () -> Unit,
     onAddExpense: () -> Unit,
     onLoan: () -> Unit,
     onIssues: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val parkingDefault by viewModel.defaultParkingCentavos.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var showParkingConfirmation by remember { mutableStateOf(false) }
+    var parkingSaving by remember { mutableStateOf(false) }
     if (state.isLoading) {
         MotoCareLoadingState(Modifier.padding(contentPadding))
         return
     }
-    Column(
-        Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
         MotoCarePageHeader(title = "MotoCare", subtitle = "Ready for the road ahead", icon = Icons.Outlined.TwoWheeler)
         val selected = state.selected
         if (selected == null) {
@@ -134,11 +146,12 @@ fun DashboardScreen(
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
             QuickLogAction(
-                label = "Expense",
-                icon = Icons.Outlined.Payments,
-                onClick = onAddExpense,
+                label = "Parking",
+                icon = Icons.Outlined.LocalParking,
+                onClick = { showParkingConfirmation = true },
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                detail = parkingDefault.asPeso(),
             ),
         )
         val useSingleColumnActions = LocalDensity.current.fontScale >= 1.5f
@@ -148,6 +161,7 @@ fun DashboardScreen(
                 quickLogActions.forEach { action ->
                     QuickLogCard(
                         label = action.label,
+                        detail = action.detail,
                         icon = action.icon,
                         onClick = action.onClick,
                         modifier = Modifier.fillMaxWidth(),
@@ -161,6 +175,7 @@ fun DashboardScreen(
                         actions.forEach { action ->
                             QuickLogCard(
                                 label = action.label,
+                                detail = action.detail,
                                 icon = action.icon,
                                 onClick = action.onClick,
                                 modifier = Modifier.weight(1f),
@@ -187,7 +202,8 @@ fun DashboardScreen(
                     onAddFuel = onAddFuel,
                     onAddService = onAddService,
                     onAddExpense = onAddExpense,
-                    onAddParking = onAddParking,
+                    parkingAmount = parkingDefault.asPeso(),
+                    onAddParking = { showParkingConfirmation = true },
                     onIssues = onIssues,
                     onMaintenance = onMaintenance,
                     onLoan = onLoan,
@@ -236,6 +252,47 @@ fun DashboardScreen(
             InfoCard("Unresolved issues", state.unresolvedProblems.joinToString("\n") { "• ${it.symptom} (${it.severity.lowercase()})" })
         }
         Spacer(Modifier.height(8.dp))
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(contentPadding).padding(16.dp),
+        )
+    }
+    if (showParkingConfirmation) {
+        AlertDialog(
+            onDismissRequest = { if (!parkingSaving) showParkingConfirmation = false },
+            title = { Text("Add today’s parking?") },
+            text = {
+                Text(
+                    "${state.selected?.name.orEmpty()} • ${LocalDate.now().asDisplayDate()}\n" +
+                        "Amount ${parkingDefault.asPeso()}",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !parkingSaving,
+                    onClick = {
+                        parkingSaving = true
+                        viewModel.addParking { result ->
+                            parkingSaving = false
+                            result.onSuccess { expenseId ->
+                                showParkingConfirmation = false
+                                scope.launch {
+                                    val snackbarResult = snackbarHostState.showSnackbar(
+                                        message = "Parking added • ${parkingDefault.asPeso()}",
+                                        actionLabel = "Undo",
+                                    )
+                                    if (snackbarResult == SnackbarResult.ActionPerformed) viewModel.undoParking(expenseId)
+                                }
+                            }.onFailure { error ->
+                                scope.launch { snackbarHostState.showSnackbar(error.message ?: "Could not add parking.") }
+                            }
+                        }
+                    },
+                ) { Text(if (parkingSaving) "Adding…" else "Add parking") }
+            },
+            dismissButton = { TextButton(enabled = !parkingSaving, onClick = { showParkingConfirmation = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -293,6 +350,7 @@ private data class QuickLogAction(
     val onClick: () -> Unit,
     val containerColor: Color,
     val contentColor: Color,
+    val detail: String? = null,
 )
 
 @Composable
@@ -309,6 +367,7 @@ private fun EmptyDashboard(onManageMotorcycles: () -> Unit) {
 @Composable
 private fun QuickLogCard(
     label: String,
+    detail: String?,
     icon: ImageVector,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -334,7 +393,12 @@ private fun QuickLogCard(
             ) {
                 Icon(icon, contentDescription = null, modifier = Modifier.padding(7.dp))
             }
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                detail?.let {
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = contentColor.copy(alpha = 0.8f), maxLines = 1)
+                }
+            }
         }
     }
 }
@@ -346,6 +410,7 @@ private fun AllActionsSheet(
     onAddFuel: () -> Unit,
     onAddService: () -> Unit,
     onAddExpense: () -> Unit,
+    parkingAmount: String,
     onAddParking: () -> Unit,
     onIssues: () -> Unit,
     onMaintenance: () -> Unit,
@@ -366,7 +431,7 @@ private fun AllActionsSheet(
         SheetAction("Fuel", "Record a fill-up", Icons.Outlined.LocalGasStation) { onAction(onAddFuel) }
         SheetAction("Service", "Add completed maintenance work", Icons.Outlined.Build) { onAction(onAddService) }
         SheetAction("Expense", "Record an ownership cost", Icons.Outlined.Payments) { onAction(onAddExpense) }
-        SheetAction("Parking", "Open expenses to add today’s parking", Icons.Outlined.LocalParking) { onAction(onAddParking) }
+        SheetAction("Parking", "Add today’s parking • $parkingAmount", Icons.Outlined.LocalParking) { onAction(onAddParking) }
         SheetAction("Issue", "Report a problem or symptom", Icons.Outlined.ReportProblem) { onAction(onIssues) }
         Text(
             "Manage",

@@ -34,6 +34,10 @@ data class CoverageAssessment(
 )
 
 data class FuelEconomySegment(
+    val fromEntryId: Long,
+    val toEntryId: Long,
+    val fromEpochDay: Long,
+    val toEpochDay: Long,
     val fromOdometerKm: Long,
     val toOdometerKm: Long,
     val litres: Double,
@@ -48,6 +52,7 @@ data class FuelSummary(
     val worstKmPerLitre: Double? = null,
     val fuelCostPerKmCentavos: Double? = null,
     val monthlySpendingCentavos: Map<String, Long> = emptyMap(),
+    val monthlyEconomyKmPerLitre: Map<String, Double> = emptyMap(),
 )
 
 data class LoanSummary(

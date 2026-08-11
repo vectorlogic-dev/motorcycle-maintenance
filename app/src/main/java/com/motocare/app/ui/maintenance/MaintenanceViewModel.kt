@@ -24,6 +24,7 @@ import javax.inject.Inject
 data class MaintenanceUiState(
     val motorcycle: MotorcycleEntity? = null,
     val schedules: List<ScheduleRow> = emptyList(),
+    val inactiveSchedules: List<MaintenanceScheduleEntity> = emptyList(),
     val isLoading: Boolean = true,
 )
 
@@ -40,8 +41,14 @@ class MaintenanceViewModel @Inject constructor(
         bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull()
     }
     private val schedules = selected.flatMapLatest { bike -> bike?.let { repository.observeActive(it.id) } ?: flowOf(emptyList()) }
-    val uiState = combine(selected, schedules) { bike, plans ->
-        MaintenanceUiState(bike, plans.map { ScheduleRow(it, calculator.assess(it, bike?.currentOdometerKm ?: 0)) }, isLoading = false)
+    private val inactiveSchedules = selected.flatMapLatest { bike -> bike?.let { repository.observeInactive(it.id) } ?: flowOf(emptyList()) }
+    val uiState = combine(selected, schedules, inactiveSchedules) { bike, plans, inactive ->
+        MaintenanceUiState(
+            motorcycle = bike,
+            schedules = plans.map { ScheduleRow(it, calculator.assess(it, bike?.currentOdometerKm ?: 0)) },
+            inactiveSchedules = inactive,
+            isLoading = false,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MaintenanceUiState())
 
     fun save(input: ScheduleInput) {
@@ -70,6 +77,8 @@ class MaintenanceViewModel @Inject constructor(
     }
 
     fun deactivate(id: Long) = viewModelScope.launch { repository.deactivate(id) }
+    fun restore(id: Long) = viewModelScope.launch { repository.restore(id) }
+    fun deletePermanently(id: Long) = viewModelScope.launch { repository.deletePermanently(id) }
 
     fun addStarterSchedule() {
         val bike = uiState.value.motorcycle ?: return

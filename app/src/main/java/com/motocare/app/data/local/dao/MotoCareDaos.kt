@@ -84,6 +84,9 @@ interface MaintenanceDao {
     @Query("SELECT * FROM maintenance_schedules WHERE motorcycleId = :motorcycleId AND active = 1 ORDER BY name")
     fun observeActive(motorcycleId: Long): Flow<List<MaintenanceScheduleEntity>>
 
+    @Query("SELECT * FROM maintenance_schedules WHERE motorcycleId = :motorcycleId AND active = 0 ORDER BY name")
+    fun observeInactive(motorcycleId: Long): Flow<List<MaintenanceScheduleEntity>>
+
     @Query("SELECT * FROM maintenance_schedules WHERE active = 1")
     suspend fun getAllActive(): List<MaintenanceScheduleEntity>
 
@@ -104,6 +107,12 @@ interface MaintenanceDao {
 
     @Query("UPDATE maintenance_schedules SET active = 0 WHERE id = :id")
     suspend fun deactivate(id: Long)
+
+    @Query("UPDATE maintenance_schedules SET active = 1 WHERE id = :id")
+    suspend fun restore(id: Long)
+
+    @Query("DELETE FROM maintenance_schedules WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao
@@ -167,6 +176,9 @@ interface ExpenseDao {
 
     @Delete
     suspend fun delete(expense: ExpenseEntity)
+
+    @Query("DELETE FROM expenses WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }
 
 @Dao

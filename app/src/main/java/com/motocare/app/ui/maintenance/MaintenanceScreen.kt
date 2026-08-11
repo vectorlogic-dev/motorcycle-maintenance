@@ -16,10 +16,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -63,6 +66,8 @@ fun MaintenanceScreen(
     var editing by remember { mutableStateOf<MaintenanceScheduleEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deactivate by remember { mutableStateOf<MaintenanceScheduleEntity?>(null) }
+    var showInactive by remember { mutableStateOf(false) }
+    var deleteInactive by remember { mutableStateOf<MaintenanceScheduleEntity?>(null) }
     Scaffold(
         modifier = Modifier.padding(contentPadding),
         topBar = { TopAppBar(title = { Text("Maintenance") }) },
@@ -101,6 +106,22 @@ fun MaintenanceScreen(
                     onRecordService = { onRecordService(row.schedule.id) },
                 )
             }
+            if (state.inactiveSchedules.isNotEmpty()) {
+                item {
+                    OutlinedButton(onClick = { showInactive = !showInactive }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (showInactive) "Hide inactive (${state.inactiveSchedules.size})" else "Inactive maintenance (${state.inactiveSchedules.size})")
+                    }
+                }
+                if (showInactive) {
+                    items(state.inactiveSchedules, key = { "inactive-${it.id}" }) { schedule ->
+                        InactiveMaintenanceCard(
+                            schedule = schedule,
+                            onRestore = { viewModel.restore(schedule.id) },
+                            onDelete = { deleteInactive = schedule },
+                        )
+                    }
+                }
+            }
         }
         }
     }
@@ -119,6 +140,42 @@ fun MaintenanceScreen(
             confirmButton = { TextButton(onClick = { viewModel.deactivate(schedule.id); deactivate = null }) { Text("Deactivate") } },
             dismissButton = { TextButton(onClick = { deactivate = null }) { Text("Cancel") } },
         )
+    }
+    deleteInactive?.let { schedule ->
+        AlertDialog(
+            onDismissRequest = { deleteInactive = null },
+            title = { Text("Delete ${schedule.name} permanently?") },
+            text = { Text("The maintenance item cannot be restored. Existing service records remain, but their link to this maintenance item is removed.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.deletePermanently(schedule.id); deleteInactive = null }) { Text("Delete permanently") }
+            },
+            dismissButton = { TextButton(onClick = { deleteInactive = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun InactiveMaintenanceCard(
+    schedule: MaintenanceScheduleEntity,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(schedule.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Inactive", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onRestore) { Icon(Icons.Outlined.Restore, "Restore ${schedule.name}") }
+            IconButton(onClick = onDelete) { Icon(Icons.Outlined.DeleteForever, "Delete ${schedule.name} permanently") }
+        }
     }
 }
 

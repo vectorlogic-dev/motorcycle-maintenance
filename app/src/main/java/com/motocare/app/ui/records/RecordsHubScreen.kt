@@ -54,7 +54,7 @@ fun RecordsHubScreen(
         item { MotoCareLinkCard("Reports", "Explore monthly riding and ownership costs", Icons.Outlined.Assessment, onReports) }
         item { MotoCareLinkCard(
             "Backup & export",
-            "JSON backup/restore and CSV exports",
+            "Portable backup, records-only JSON, and CSV exports",
             Icons.Outlined.Backup,
             onBackup,
             accent = MaterialTheme.colorScheme.secondary,

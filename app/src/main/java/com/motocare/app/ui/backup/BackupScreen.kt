@@ -42,9 +42,9 @@ import java.time.LocalDate
 @Composable
 fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var confirmRestore by remember { mutableStateOf(false) }
-    val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(viewModel::backup) }
-    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::restore) }
+    val portableBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { it?.let(viewModel::portableBackup) }
+    val jsonBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(viewModel::jsonBackup) }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(viewModel::previewRestore) }
     val expenseCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { it?.let { uri -> viewModel.export(uri, "expenses") } }
     val fuelCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { it?.let { uri -> viewModel.export(uri, "fuel_entries") } }
     val serviceCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { it?.let { uri -> viewModel.export(uri, "service_records") } }
@@ -53,9 +53,16 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
     Scaffold(topBar = { TopAppBar(title = { Text("Backup & export") }, navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.Start) {
             Text("Full backup", style = MaterialTheme.typography.titleLarge)
-            Text("JSON backups contain all MotoCare records and URI references. Image and video files themselves are not copied.")
-            Button(enabled = !state.working, onClick = { backup.launch("motocare-backup-$suffix.json") }, modifier = Modifier.fillMaxWidth()) { Text("Create JSON backup") }
-            OutlinedButton(enabled = !state.working, onClick = { confirmRestore = true }, modifier = Modifier.fillMaxWidth()) { Text("Restore JSON backup") }
+            Text("Portable backups contain MotoCare records and every accessible photo, receipt, and video. The file stays under your control.")
+            Button(enabled = !state.working, onClick = { portableBackup.launch("motocare-portable-$suffix.zip") }, modifier = Modifier.fillMaxWidth()) { Text("Create portable backup") }
+            OutlinedButton(
+                enabled = !state.working,
+                onClick = { restore.launch(arrayOf("application/zip", "application/json", "text/plain")) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Restore backup") }
+            Text("Records-only backup", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp))
+            Text("JSON is smaller and compatible with older MotoCare versions, but it does not copy attachment files.")
+            OutlinedButton(enabled = !state.working, onClick = { jsonBackup.launch("motocare-records-$suffix.json") }, modifier = Modifier.fillMaxWidth()) { Text("Create records-only JSON") }
             Text("CSV exports", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 10.dp))
             ExportButton("Expenses") { expenseCsv.launch("motocare-expenses-$suffix.csv") }
             ExportButton("Fuel") { fuelCsv.launch("motocare-fuel-$suffix.csv") }
@@ -71,13 +78,25 @@ fun BackupScreen(onBack: () -> Unit, viewModel: BackupViewModel = hiltViewModel(
             }
         }
     }
-    if (confirmRestore) AlertDialog(
-        onDismissRequest = { confirmRestore = false },
+    state.preview?.let { preview -> AlertDialog(
+        onDismissRequest = viewModel::dismissPreview,
         title = { Text("Replace all MotoCare data?") },
-        text = { Text("Restore deletes the current on-device records and replaces them with the selected backup. Create a current backup first if needed.") },
-        confirmButton = { TextButton(onClick = { confirmRestore = false; restore.launch(arrayOf("application/json", "text/plain")) }) { Text("Choose backup") } },
-        dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancel") } },
-    )
+        text = {
+            Text(
+                "Exported ${preview.exportedAt}\n" +
+                    "${preview.motorcycleCount} motorcycle(s) • ${preview.recordCount} records\n" +
+                    if (preview.kind == com.motocare.app.backup.BackupKind.PORTABLE) {
+                        "${preview.attachmentCount} attachment(s) included" +
+                            if (preview.missingAttachmentCount > 0) " • ${preview.missingAttachmentCount} unavailable" else ""
+                    } else {
+                        "Records-only JSON: attachment files are not included"
+                    } +
+                    "\n\nCurrent on-device records will be replaced only after validation succeeds.",
+            )
+        },
+        confirmButton = { TextButton(onClick = viewModel::restoreSelected) { Text("Restore backup") } },
+        dismissButton = { TextButton(onClick = viewModel::dismissPreview) { Text("Cancel") } },
+    ) }
 }
 
 @Composable

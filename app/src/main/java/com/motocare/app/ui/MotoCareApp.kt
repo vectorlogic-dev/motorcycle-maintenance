@@ -159,7 +159,6 @@ private fun MainNavigation(
                     onMaintenance = { navController.navigate("maintenance") },
                     onAddService = { navController.navigate("services/add") },
                     onAddFuel = { navController.navigate("fuel/add") },
-                    onAddParking = { navController.navigate("expenses") },
                     onAddExpense = { navController.navigate("expenses/add") },
                     onLoan = { navController.navigate("loan") },
                     onIssues = { navController.navigate("problems/add") },
