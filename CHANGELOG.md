@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- Updated the default quick-entry parking expense to PHP 40
+## 1.0.5 - 2026-08-12
+
+- Updated the default parking expense to PHP 40 and added a confirmed dashboard shortcut with Undo
+- Added inactive maintenance management with restore and confirmed permanent deletion
+- Added validated portable ZIP backups that copy accessible attachments and can be restored during onboarding
+- Added backup previews, checksums, archive safety limits, and transactional restore safeguards
+- Added six-month fuel-economy and fuel-spending trends with traceable full-tank intervals
+- Documented product lessons from Honda RoadSync and Yamaha Y-Connect while keeping MotoCare fully offline
 
 ## 1.0.4 - 2026-07-31
 

@@ -9,8 +9,10 @@
 - Install the signed APK over the previous signed release and confirm existing local records remain available.
 - Check light, dark, large-font, and TalkBack navigation on a physical device.
 - Verify notification permission, channel settings, and reminder opt-outs.
-- Create a backup, restore it, and compare motorcycle and record counts.
-- Open, replace, and remove a service receipt and problem attachment after restoring a backup.
+- Create a portable ZIP backup, inspect its preview, restore it, and compare motorcycle, record, and attachment counts.
+- Confirm an invalid or corrupted portable backup is rejected without replacing current records.
+- Restore a backup from onboarding and confirm included photos, receipts, and problem media still open.
+- Create and restore a records-only JSON backup to retain compatibility with earlier releases.
 - Open every CSV export in a spreadsheet application.
 
 ## Store preparation

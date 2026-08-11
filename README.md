@@ -15,16 +15,16 @@ MotoCare is a private, offline-first Android app for tracking motorcycle mainten
 ## Features
 
 - Multiple motorcycle profiles with purchase details, drive and cooling equipment, masked optional identifiers, and restorable archiving
-- Compact dashboard quick logging with direct entry forms and a categorized all-actions menu
+- Compact dashboard quick logging, including confirmed PHP 40 parking with Undo, and a categorized all-actions menu
 - Date-aware odometer history with correction confirmation, backdated entries, and automatic riding-rate summaries
-- Research-backed editable starter maintenance schedules with mileage and time-based reminders
+- Research-backed editable starter maintenance schedules with mileage and time-based reminders, inactive-item restore, and permanent cleanup
 - Service history, problem tracking, and viewable or removable receipt and media references
-- Fuel logs with full-tank economy calculations
+- Fuel logs with traceable full-tank calculations plus six-month economy and spending trends
 - Expense tracking with daily, monthly, and annual summaries
 - Editable financing schedules, dated payment status, balances, rebates, and payoff estimates
 - Registration, insurance, coverage, and document-expiry tracking
 - Six-month cost and distance reports with native charts
-- Transactional, user-controlled JSON backup, restore, and CSV exports
+- Validated portable ZIP backup with accessible attachments, records-only JSON compatibility, onboarding restore, and CSV exports
 - Light, dark, and system themes with accessible font scaling and adaptive navigation labels
 
 MotoCare starts with an empty garage. Add only the motorcycles and records you want to track, and confirm maintenance intervals using the motorcycle owner's manual or dealer booklet.
@@ -43,7 +43,7 @@ Download the [latest MotoCare APK](https://github.com/vectorlogic-dev/motorcycle
 - No advertising, analytics, or user tracking
 - No network, location, camera, microphone, contacts, or broad storage permission
 - App data stays on the device
-- Backups, exports, receipts, and attachments use Android's system document picker
+- Backups, exports, receipts, and attachments use Android's system document picker; restored portable-backup media is copied into private app storage
 - Optional reminders are calculated locally from saved dates and mileage
 
 See the [privacy policy](https://vectorlogic-dev.github.io/motorcycle-maintenance/privacy/) for complete details.

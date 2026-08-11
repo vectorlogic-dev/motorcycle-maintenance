@@ -12,7 +12,7 @@
     <header>
         <div class="eyebrow">MotoCare</div>
         <h1>Privacy policy</h1>
-        <p class="updated">Last updated July 31, 2026 · Applies to MotoCare 1.0.4</p>
+        <p class="updated">Last updated August 12, 2026 · Applies to MotoCare 1.0.5</p>
         <p>MotoCare is designed as an offline, single-device Android application.</p>
         <a href="../">← MotoCare home</a>
     </header>
@@ -23,12 +23,13 @@
             <li>MotoCare does not require an account and does not send data to a MotoCare server.</li>
             <li>MotoCare does not include analytics, advertising SDKs, or user tracking.</li>
             <li>Photos, videos, receipts, backups, and exports are selected or created through Android's system document picker. The app stores URI references rather than media binaries.</li>
+            <li>A portable backup copies every attachment MotoCare can access into a ZIP file you select. Restoring one copies included media into MotoCare's private app storage and stores only URI references in the database. Nothing is transmitted.</li>
             <li>Optional notifications are generated locally from saved dates, mileage, and preferences.</li>
         </ul>
     </section>
     <section>
         <h2>User control</h2>
-        <p>You control backup and export destinations. Restoring a JSON backup replaces current records only after explicit confirmation. Uninstalling MotoCare removes its private local database and preferences. Files exported through the document picker remain wherever you saved them.</p>
+        <p>You control backup and export destinations. MotoCare previews and validates portable ZIP and records-only JSON backups before asking for confirmation. A restore replaces current records only after validation succeeds. Uninstalling MotoCare removes its private database, preferences, and media imported from a portable backup. Files exported through the document picker remain wherever you saved them.</p>
     </section>
     <section>
         <h2>Permissions</h2>
