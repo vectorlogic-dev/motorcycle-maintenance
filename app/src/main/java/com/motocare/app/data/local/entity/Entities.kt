@@ -47,6 +47,7 @@ data class MotorcycleEntity(
         Index("motorcycleId"),
         Index(value = ["motorcycleId", "recordedAtEpochMillis"]),
         Index(value = ["motorcycleId", "recordedEpochDay"]),
+        Index(value = ["sourceType", "sourceId"], unique = true),
     ],
 )
 data class OdometerEntryEntity(
@@ -57,6 +58,8 @@ data class OdometerEntryEntity(
     val recordedEpochDay: Long? = null,
     val note: String = "",
     val isCorrection: Boolean = false,
+    val sourceType: String? = null,
+    val sourceId: Long? = null,
 )
 
 @Entity(
@@ -220,7 +223,10 @@ data class InsuranceRecordEntity(
 
 @Entity(
     tableName = "problem_logs",
-    foreignKeys = [ForeignKey(entity = MotorcycleEntity::class, parentColumns = ["id"], childColumns = ["motorcycleId"], onDelete = ForeignKey.CASCADE)],
+    foreignKeys = [
+        ForeignKey(entity = MotorcycleEntity::class, parentColumns = ["id"], childColumns = ["motorcycleId"], onDelete = ForeignKey.CASCADE),
+        ForeignKey(entity = ServiceRecordEntity::class, parentColumns = ["id"], childColumns = ["serviceRecordId"], onDelete = ForeignKey.SET_NULL),
+    ],
     indices = [Index("motorcycleId"), Index("serviceRecordId")],
 )
 data class ProblemLogEntity(

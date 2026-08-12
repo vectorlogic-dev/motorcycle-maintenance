@@ -12,12 +12,18 @@ import javax.inject.Singleton
 class ProblemRepository @Inject constructor(private val database: MotoCareDatabase) {
     fun observe(motorcycleId: Long): Flow<List<ProblemLogEntity>> = database.phaseThreeDao().observeProblems(motorcycleId)
 
-    suspend fun save(problem: ProblemLogEntity, mediaUri: String?): Long = database.withTransaction {
+    suspend fun save(problem: ProblemLogEntity): Long = database.withTransaction {
+        problem.serviceRecordId?.let { serviceId ->
+            val service = database.serviceDao().getById(serviceId)
+            require(service?.motorcycleId == problem.motorcycleId) {
+                "A linked repair must belong to the same motorcycle."
+            }
+        }
         val id = if (problem.id == 0L) database.phaseThreeDao().insertProblem(problem) else {
             database.phaseThreeDao().updateProblem(problem); problem.id
         }
         database.attachmentDao().deleteForOwner("PROBLEM", id)
-        mediaUri?.let {
+        problem.mediaUri?.let {
             database.attachmentDao().insert(
                 AttachmentReferenceEntity(ownerType = "PROBLEM", ownerId = id, uri = it, mediaType = "image/*"),
             )

@@ -44,7 +44,7 @@ import com.motocare.app.data.local.entity.ServiceRecordItemEntity
         CoveragePlanEntity::class,
         AttachmentReferenceEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class MotoCareDatabase : RoomDatabase() {

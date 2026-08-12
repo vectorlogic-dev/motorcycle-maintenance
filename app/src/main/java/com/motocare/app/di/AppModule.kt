@@ -28,7 +28,12 @@ object AppModule {
     @Singleton
     fun database(@ApplicationContext context: Context): MotoCareDatabase =
         Room.databaseBuilder(context, MotoCareDatabase::class.java, "motocare.db")
-            .addMigrations(Migrations.MIGRATION_1_2, Migrations.MIGRATION_2_3, Migrations.MIGRATION_3_4)
+            .addMigrations(
+                Migrations.MIGRATION_1_2,
+                Migrations.MIGRATION_2_3,
+                Migrations.MIGRATION_3_4,
+                Migrations.MIGRATION_4_5,
+            )
             .build()
 
     @Provides fun motorcycleDao(db: MotoCareDatabase): MotorcycleDao = db.motorcycleDao()

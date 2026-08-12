@@ -11,6 +11,7 @@ import com.motocare.app.data.local.entity.MotorcycleEntity
 import com.motocare.app.data.local.entity.ExpenseEntity
 import com.motocare.app.data.local.entity.FuelEntryEntity
 import com.motocare.app.data.local.entity.MaintenanceScheduleEntity
+import com.motocare.app.data.local.entity.OdometerEntryEntity
 import com.motocare.app.data.local.entity.ProblemLogEntity
 import com.motocare.app.data.local.entity.ServiceRecordEntity
 import com.motocare.app.data.repository.ExpenseRepository
@@ -32,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.json.JSONObject
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -269,10 +271,9 @@ class RepositoryOperationsTest {
         val problems = ProblemRepository(database)
         val problemId = problems.save(
             ProblemLogEntity(motorcycleId = motorcycleId, dateEpochDay = 2, severity = "LOW", symptom = "Noise"),
-            null,
         )
         val problem = problems.observe(motorcycleId).first().single().copy(id = problemId, symptom = "CVT noise")
-        problems.save(problem, null)
+        problems.save(problem)
         assertEquals("CVT noise", problems.observe(motorcycleId).first().single().symptom)
         problems.delete(problem)
         assertEquals(emptyList<ProblemLogEntity>(), problems.observe(motorcycleId).first())
@@ -294,6 +295,109 @@ class RepositoryOperationsTest {
         services.delete(service)
         assertEquals(1L, repository.get(motorcycleId)?.currentOdometerKm)
         assertEquals(null, database.maintenanceDao().getById(scheduleId)?.lastServiceOdometerKm)
+    }
+
+    @Test
+    fun generatedOdometerReading_deletesBySourceWithoutRemovingMatchingManualHistory() = runTest {
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Daily bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        database.odometerDao().insert(
+            OdometerEntryEntity(
+                motorcycleId = motorcycleId,
+                readingKm = 100,
+                recordedAtEpochMillis = 0,
+                recordedEpochDay = 21_000,
+                note = "Fuel entry",
+            ),
+        )
+        val fuel = FuelRepository(database)
+        val fuelId = fuel.save(
+            FuelEntryEntity(
+                motorcycleId = motorcycleId,
+                dateEpochDay = 21_000,
+                odometerKm = 100,
+                litres = 2.0,
+                pricePerLitreCentavos = 6_000,
+                totalCostCentavos = 12_000,
+                fullTank = true,
+            ),
+        )
+        val linked = requireNotNull(database.odometerDao().getBySource("FUEL", fuelId))
+        assertTrue(runCatching { OdometerRepository(database, OdometerCalculator()).deleteReading(linked) }.isFailure)
+        val otherMotorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Other bike", manufacturer = "Yamaha", model = "NMAX",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val fill = fuel.observe(motorcycleId).first().single()
+        assertTrue(runCatching { fuel.save(fill.copy(motorcycleId = otherMotorcycleId)) }.isFailure)
+        assertEquals(motorcycleId, fuel.observe(motorcycleId).first().single().motorcycleId)
+
+        fuel.delete(fill)
+
+        val remaining = database.odometerDao().getForMotorcycle(motorcycleId)
+        assertEquals(1, remaining.size)
+        assertEquals(null, remaining.single().sourceType)
+        assertEquals("Fuel entry", remaining.single().note)
+    }
+
+    @Test
+    fun problemRepository_preservesMediaAndValidatesLinkedRepair() = runTest {
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Daily bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val otherMotorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Other bike", manufacturer = "Yamaha", model = "NMAX",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val services = ServiceRepository(database)
+        val repairId = services.add(
+            ServiceRecordEntity(motorcycleId = motorcycleId, serviceEpochDay = 21_001, odometerKm = 110),
+            emptySet(),
+            emptyList(),
+        )
+        val otherRepairId = services.add(
+            ServiceRecordEntity(motorcycleId = otherMotorcycleId, serviceEpochDay = 21_001, odometerKm = 110),
+            emptySet(),
+            emptyList(),
+        )
+        val problems = ProblemRepository(database)
+        val mediaUri = "content://example/problem-photo"
+        val problemId = problems.save(
+            ProblemLogEntity(
+                motorcycleId = motorcycleId,
+                dateEpochDay = 21_000,
+                severity = "HIGH",
+                symptom = "Rattle",
+                mediaUri = mediaUri,
+                serviceRecordId = repairId,
+            ),
+        )
+        val saved = problems.observe(motorcycleId).first().single().copy(
+            id = problemId,
+            resolved = true,
+            resolution = "Fastener replaced",
+        )
+        problems.save(saved)
+        assertEquals(mediaUri, database.attachmentDao().getForOwner("PROBLEM", problemId).single().uri)
+
+        val invalid = runCatching { problems.save(saved.copy(serviceRecordId = otherRepairId)) }
+        assertTrue(invalid.isFailure)
+        assertEquals(repairId, problems.observe(motorcycleId).first().single().serviceRecordId)
+
+        services.delete(requireNotNull(database.serviceDao().getById(repairId)))
+        assertEquals(null, problems.observe(motorcycleId).first().single().serviceRecordId)
+        assertEquals(mediaUri, database.attachmentDao().getForOwner("PROBLEM", problemId).single().uri)
     }
 
     @Test
@@ -410,7 +514,7 @@ class RepositoryOperationsTest {
     }
 
     @Test
-    fun backupVersionFour_roundTripsRecordsAndAttachmentReferences() = runTest {
+    fun backupVersionFive_roundTripsRecordsAndAttachmentReferences() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val motorcycleId = repository.create(
             MotorcycleEntity(
@@ -435,7 +539,7 @@ class RepositoryOperationsTest {
 
         try {
             backups.writeJson(uri)
-            assertTrue(file.readText().contains("\"schemaVersion\": 4"))
+            assertTrue(file.readText().contains("\"schemaVersion\": 5"))
             backups.restoreJson(uri)
 
             assertEquals("Backup bike", repository.get(motorcycleId)?.name)
@@ -444,6 +548,56 @@ class RepositoryOperationsTest {
                 "content://example/receipt",
                 database.attachmentDao().getForOwner("SERVICE_RECORD", serviceId).single().uri,
             )
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun backupRestore_upgradesVersionFourGeneratedHistoryAndRepairLinks() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val motorcycleId = repository.add(
+            MotorcycleEntity(
+                name = "Legacy backup bike", manufacturer = "Honda", model = "Click",
+                initialOdometerKm = 1, currentOdometerKm = 1,
+            ),
+        )
+        val fuelId = FuelRepository(database).save(
+            FuelEntryEntity(
+                motorcycleId = motorcycleId, dateEpochDay = 21_000, odometerKm = 100,
+                litres = 2.0, pricePerLitreCentavos = 6_000, totalCostCentavos = 12_000, fullTank = true,
+            ),
+        )
+        val serviceId = ServiceRepository(database).add(
+            ServiceRecordEntity(motorcycleId = motorcycleId, serviceEpochDay = 21_001, odometerKm = 110),
+            emptySet(),
+            emptyList(),
+        )
+        val problemId = ProblemRepository(database).save(
+            ProblemLogEntity(
+                motorcycleId = motorcycleId,
+                dateEpochDay = 21_000,
+                severity = "MEDIUM",
+                symptom = "Noise",
+                serviceRecordId = serviceId,
+            ),
+        )
+        val file = File.createTempFile("motocare-v4-backup-", ".json", context.cacheDir)
+        val backups = BackupRepository(context, database)
+        try {
+            backups.writeJson(Uri.fromFile(file))
+            val legacy = JSONObject(file.readText()).put("schemaVersion", 4)
+            val odometers = legacy.getJSONObject("tables").getJSONArray("odometer_entries")
+            repeat(odometers.length()) { index ->
+                odometers.getJSONObject(index).remove("sourceType")
+                odometers.getJSONObject(index).remove("sourceId")
+            }
+
+            backups.restoreJsonText(legacy.toString())
+
+            assertNotNull(database.odometerDao().getBySource("FUEL", fuelId))
+            assertNotNull(database.odometerDao().getBySource("SERVICE", serviceId))
+            assertEquals(serviceId, ProblemRepository(database).observe(motorcycleId).first().single { it.id == problemId }.serviceRecordId)
         } finally {
             file.delete()
         }

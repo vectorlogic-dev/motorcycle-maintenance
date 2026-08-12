@@ -74,7 +74,7 @@ class BackupRepository @Inject constructor(
         }
         return JSONObject()
             .put("format", "MotoCare backup")
-            .put("schemaVersion", 4)
+            .put("schemaVersion", CURRENT_SCHEMA_VERSION)
             .put("exportedAt", Instant.now().toString())
             .put("tables", tableData)
     }
@@ -102,7 +102,7 @@ class BackupRepository @Inject constructor(
         val manifest = JSONObject()
             .put("format", PORTABLE_FORMAT)
             .put("formatVersion", PORTABLE_VERSION)
-            .put("schemaVersion", 4)
+            .put("schemaVersion", CURRENT_SCHEMA_VERSION)
             .put("exportedAt", Instant.now().toString())
             .put("dataFile", DATA_ENTRY)
             .put("dataSha256", dataText.byteInputStream().sha256())
@@ -211,8 +211,9 @@ class BackupRepository @Inject constructor(
         val root = JSONObject(text)
         require(root.optString("format") == "MotoCare backup") { "Not a MotoCare backup" }
         val schemaVersion = root.optInt("schemaVersion")
-        require(schemaVersion in 1..4) { "Unsupported backup version" }
+        require(schemaVersion in 1..CURRENT_SCHEMA_VERSION) { "Unsupported backup version" }
         val data = root.getJSONObject("tables")
+        upgradeBackupData(data, schemaVersion)
         database.withTransaction {
             val db = database.openHelper.writableDatabase
             tables.asReversed().forEach { db.delete(it, null, null) }
@@ -220,12 +221,6 @@ class BackupRepository @Inject constructor(
                 val rows = data.optJSONArray(table) ?: JSONArray()
                 repeat(rows.length()) { index ->
                     val row = rows.getJSONObject(index)
-                    if (table == "motorcycles") {
-                        if (schemaVersion == 1) row.upgradeMotorcycleFromV1()
-                        if (schemaVersion <= 2) row.upgradeMotorcycleFromV2()
-                        if (schemaVersion <= 3) row.upgradeMotorcycleFromV3()
-                    }
-                    if (table == "odometer_entries" && schemaVersion <= 3) row.upgradeOdometerFromV3()
                     val values = ContentValues()
                     row.keys().forEach { key -> values.putJson(key, row.get(key)) }
                     check(db.insert(table, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE, values) != -1L) {
@@ -291,6 +286,60 @@ class BackupRepository @Inject constructor(
         }
     }
 
+    private fun upgradeBackupData(data: JSONObject, schemaVersion: Int) {
+        data.optJSONArray("motorcycles")?.objects()?.forEach { row ->
+            if (schemaVersion == 1) row.upgradeMotorcycleFromV1()
+            if (schemaVersion <= 2) row.upgradeMotorcycleFromV2()
+            if (schemaVersion <= 3) row.upgradeMotorcycleFromV3()
+        }
+        val odometerRows = data.optJSONArray("odometer_entries")?.objects()?.toList().orEmpty()
+        if (schemaVersion <= 3) odometerRows.forEach { it.upgradeOdometerFromV3() }
+        if (schemaVersion <= 4) {
+            odometerRows.forEach { row ->
+                if (!row.has("sourceType")) row.put("sourceType", JSONObject.NULL)
+                if (!row.has("sourceId")) row.put("sourceId", JSONObject.NULL)
+            }
+            backfillGeneratedOdometerSources(data, odometerRows)
+            normalizeLegacyProblemLinks(data)
+        }
+    }
+
+    private fun backfillGeneratedOdometerSources(data: JSONObject, odometerRows: List<JSONObject>) {
+        fun linkUniqueSources(table: String, note: String, sourceType: String, dateColumn: String) {
+            val sources = data.optJSONArray(table)?.objects()?.toList().orEmpty()
+            sources.groupBy { source ->
+                Triple(source.optLong("motorcycleId"), source.optLong(dateColumn), source.optLong("odometerKm"))
+            }.filterValues { it.size == 1 }.forEach { (key, matches) ->
+                odometerRows
+                    .filter { row ->
+                        row.isNull("sourceType") &&
+                            row.optString("note") == note &&
+                            row.optLong("motorcycleId") == key.first &&
+                            row.optLong("recordedEpochDay") == key.second &&
+                            row.optLong("readingKm") == key.third
+                    }
+                    .maxByOrNull { it.optLong("id") }
+                    ?.apply {
+                        put("sourceType", sourceType)
+                        put("sourceId", matches.single().getLong("id"))
+                    }
+            }
+        }
+        linkUniqueSources("fuel_entries", "Fuel entry", "FUEL", "dateEpochDay")
+        linkUniqueSources("service_records", "Service record", "SERVICE", "serviceEpochDay")
+    }
+
+    private fun normalizeLegacyProblemLinks(data: JSONObject) {
+        val services = data.optJSONArray("service_records")?.objects()?.associateBy { it.optLong("id") }.orEmpty()
+        data.optJSONArray("problem_logs")?.objects()?.forEach { problem ->
+            if (problem.isNull("serviceRecordId")) return@forEach
+            val service = services[problem.optLong("serviceRecordId")]
+            if (service == null || service.optLong("motorcycleId") != problem.optLong("motorcycleId")) {
+                problem.put("serviceRecordId", JSONObject.NULL)
+            }
+        }
+    }
+
     private fun inspectPortableInternal(uri: Uri): BackupPreview {
         val file = copyBackupToTemp(uri)
         return try {
@@ -315,7 +364,7 @@ class BackupRepository @Inject constructor(
         val root = JSONObject(text)
         require(root.optString("format") == "MotoCare backup") { "Not a MotoCare backup" }
         val schemaVersion = root.optInt("schemaVersion")
-        require(schemaVersion in 1..4) { "Unsupported backup version" }
+        require(schemaVersion in 1..CURRENT_SCHEMA_VERSION) { "Unsupported backup version" }
         val tableData = root.getJSONObject("tables")
         val counts = tables.associateWith { tableData.optJSONArray(it)?.length() ?: 0 }
         val attachmentReferences = collectUriReferences(root)
@@ -340,7 +389,7 @@ class BackupRepository @Inject constructor(
         val manifest = JSONObject(zip.readLimited(manifestEntry, MAX_MANIFEST_BYTES).decodeToString())
         require(manifest.optString("format") == PORTABLE_FORMAT) { "Not a MotoCare portable backup" }
         require(manifest.optInt("formatVersion") == PORTABLE_VERSION) { "Unsupported portable backup version" }
-        require(manifest.optInt("schemaVersion") in 1..4) { "Unsupported backup schema" }
+        require(manifest.optInt("schemaVersion") in 1..CURRENT_SCHEMA_VERSION) { "Unsupported backup schema" }
         val dataBytes = zip.readLimited(dataEntry, MAX_DATA_BYTES)
         require(dataBytes.sha256() == manifest.getString("dataSha256")) { "Backup data checksum does not match" }
         val data = JSONObject(dataBytes.decodeToString())
@@ -539,6 +588,7 @@ class BackupRepository @Inject constructor(
     private data class ValidatedPortable(val manifest: JSONObject, val data: JSONObject)
 
     private companion object {
+        const val CURRENT_SCHEMA_VERSION = 5
         const val PORTABLE_FORMAT = "MotoCare portable backup"
         const val PORTABLE_VERSION = 1
         const val DATA_ENTRY = "data.json"

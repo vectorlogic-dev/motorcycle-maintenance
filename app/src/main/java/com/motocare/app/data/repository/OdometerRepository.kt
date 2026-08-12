@@ -47,6 +47,9 @@ class OdometerRepository @Inject constructor(
     }
 
     suspend fun deleteReading(entry: OdometerEntryEntity) = database.withTransaction {
+        require(entry.sourceType == null && entry.sourceId == null) {
+            "This reading belongs to a ${entry.sourceType?.lowercase() ?: "linked"} record. Edit or delete that record instead."
+        }
         val motorcycle = database.motorcycleDao().getById(entry.motorcycleId) ?: return@withTransaction
         database.odometerDao().delete(entry)
         val latestReading = database.odometerDao().latest(entry.motorcycleId)?.readingKm ?: motorcycle.initialOdometerKm

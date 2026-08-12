@@ -75,8 +75,22 @@ interface OdometerDao {
     @Delete
     suspend fun delete(entry: OdometerEntryEntity)
 
-    @Query("DELETE FROM odometer_entries WHERE motorcycleId = :motorcycleId AND readingKm = :readingKm AND recordedEpochDay = :recordedEpochDay AND note = :note")
-    suspend fun deleteGenerated(motorcycleId: Long, readingKm: Long, recordedEpochDay: Long, note: String)
+    @Query("DELETE FROM odometer_entries WHERE sourceType = :sourceType AND sourceId = :sourceId")
+    suspend fun deleteBySource(sourceType: String, sourceId: Long): Int
+
+    @Query("SELECT * FROM odometer_entries WHERE sourceType = :sourceType AND sourceId = :sourceId LIMIT 1")
+    suspend fun getBySource(sourceType: String, sourceId: Long): OdometerEntryEntity?
+
+    @Query(
+        """DELETE FROM odometer_entries WHERE id = (
+            SELECT id FROM odometer_entries
+            WHERE motorcycleId = :motorcycleId AND readingKm = :readingKm
+              AND recordedEpochDay = :recordedEpochDay AND note = :note
+              AND sourceType IS NULL AND sourceId IS NULL
+            ORDER BY id DESC LIMIT 1
+        )""",
+    )
+    suspend fun deleteOneLegacyGenerated(motorcycleId: Long, readingKm: Long, recordedEpochDay: Long, note: String): Int
 }
 
 @Dao

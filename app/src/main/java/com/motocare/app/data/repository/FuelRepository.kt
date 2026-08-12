@@ -16,7 +16,9 @@ class FuelRepository @Inject constructor(private val database: MotoCareDatabase)
 
     suspend fun save(entry: FuelEntryEntity): Long = database.withTransaction {
         if (entry.id != 0L) {
-            database.fuelDao().getById(entry.id)?.let { removeGeneratedReading(it) }
+            val existing = requireNotNull(database.fuelDao().getById(entry.id)) { "Fuel entry no longer exists." }
+            require(existing.motorcycleId == entry.motorcycleId) { "A fuel entry cannot be moved to another motorcycle." }
+            removeGeneratedReading(existing)
         }
         val id = if (entry.id == 0L) database.fuelDao().insert(entry) else {
             database.fuelDao().update(entry)
@@ -29,6 +31,8 @@ class FuelRepository @Inject constructor(private val database: MotoCareDatabase)
                 recordedAtEpochMillis = LocalDate.ofEpochDay(entry.dateEpochDay).asStoredDateMillis(),
                 recordedEpochDay = entry.dateEpochDay,
                 note = "Fuel entry",
+                sourceType = SOURCE_TYPE,
+                sourceId = id,
             ),
         )
         syncCurrentOdometer(entry.motorcycleId)
@@ -44,12 +48,15 @@ class FuelRepository @Inject constructor(private val database: MotoCareDatabase)
     }
 
     private suspend fun removeGeneratedReading(entry: FuelEntryEntity) {
-        database.odometerDao().deleteGenerated(
-            motorcycleId = entry.motorcycleId,
-            readingKm = entry.odometerKm,
-            recordedEpochDay = entry.dateEpochDay,
-            note = "Fuel entry",
-        )
+        val deleted = database.odometerDao().deleteBySource(SOURCE_TYPE, entry.id)
+        if (deleted == 0) {
+            database.odometerDao().deleteOneLegacyGenerated(
+                motorcycleId = entry.motorcycleId,
+                readingKm = entry.odometerKm,
+                recordedEpochDay = entry.dateEpochDay,
+                note = "Fuel entry",
+            )
+        }
     }
 
     private suspend fun syncCurrentOdometer(motorcycleId: Long) {
@@ -57,4 +64,6 @@ class FuelRepository @Inject constructor(private val database: MotoCareDatabase)
         val latest = database.odometerDao().latest(motorcycleId)?.readingKm ?: motorcycle.initialOdometerKm
         if (latest != motorcycle.currentOdometerKm) database.motorcycleDao().update(motorcycle.copy(currentOdometerKm = latest))
     }
+
+    private companion object { const val SOURCE_TYPE = "FUEL" }
 }

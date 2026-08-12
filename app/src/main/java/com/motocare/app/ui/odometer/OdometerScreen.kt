@@ -98,14 +98,20 @@ fun OdometerScreen(
                         Column(Modifier.weight(1f)) {
                             Text("${"%,d".format(entry.readingKm)} km", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                             if (entry.note.isNotBlank()) Text(entry.note)
+                            when (entry.sourceType) {
+                                "FUEL" -> Text("From fuel entry", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                "SERVICE" -> Text("From service record", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
                         }
                         Column {
                             val date = entry.recordedDate()
                             Text(date.asDisplayDate())
                             if (entry.isCorrection) Text("Correction", color = MaterialTheme.colorScheme.tertiary)
                         }
-                        IconButton(onClick = { deleteTarget = entry }) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete ${entry.readingKm} km reading")
+                        if (entry.sourceType == null) {
+                            IconButton(onClick = { deleteTarget = entry }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete ${entry.readingKm} km reading")
+                            }
                         }
                     }
                 }

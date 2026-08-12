@@ -106,4 +106,80 @@ class MigrationTest {
             }
         }
     }
+
+    @Test
+    fun migrate4To5_linksGeneratedReadingsAndProtectsRepairRelationships() {
+        val databaseName = "migration-test-4-5"
+        helper.createDatabase(databaseName, 4).apply {
+            execSQL(
+                """INSERT INTO motorcycles
+                    (id,name,manufacturer,model,variant,year,purchaseDateEpochDay,purchaseType,purchasePriceCentavos,
+                    seller,secondHand,driveType,coolingType,initialOdometerKm,initialOdometerEpochDay,currentOdometerKm,
+                    plateNumber,engineNumber,chassisNumber,registrationExpiryEpochDay,insuranceExpiryEpochDay,isFinanced,
+                    notes,photoUri,archived,createdAtEpochMillis)
+                    VALUES
+                    (1,'Click','Honda','Click125','',NULL,NULL,'CASH',NULL,'',0,'BELT','LIQUID',1,NULL,100,'','','',NULL,NULL,0,'',NULL,0,0),
+                    (2,'NMAX','Yamaha','NMAX','',NULL,NULL,'CASH',NULL,'',0,'BELT','LIQUID',1,NULL,100,'','','',NULL,NULL,0,'',NULL,0,0)
+                """.trimIndent(),
+            )
+            execSQL(
+                """INSERT INTO fuel_entries
+                    (id,motorcycleId,dateEpochDay,odometerKm,litres,pricePerLitreCentavos,totalCostCentavos,fullTank,station,notes)
+                    VALUES (20,1,21000,100,2.0,6000,12000,1,'','')
+                """.trimIndent(),
+            )
+            execSQL(
+                """INSERT INTO service_records
+                    (id,motorcycleId,serviceEpochDay,odometerKm,dealerOrMechanic,labourCostCentavos,partsCostCentavos,
+                    partsReplaced,notes,nextRecommendedEpochDay,nextRecommendedOdometerKm)
+                    VALUES (10,1,21001,110,'Shop',0,0,'','',NULL,NULL),
+                           (11,2,21001,110,'Other shop',0,0,'','',NULL,NULL)
+                """.trimIndent(),
+            )
+            execSQL(
+                """INSERT INTO odometer_entries
+                    (id,motorcycleId,readingKm,recordedAtEpochMillis,recordedEpochDay,note,isCorrection)
+                    VALUES (1,1,100,0,21000,'Fuel entry',0),
+                           (2,1,100,0,21000,'Fuel entry',0),
+                           (3,1,110,0,21001,'Service record',0)
+                """.trimIndent(),
+            )
+            execSQL(
+                """INSERT INTO problem_logs
+                    (id,motorcycleId,dateEpochDay,odometerKm,severity,symptom,description,mediaUri,resolved,resolution,serviceRecordId)
+                    VALUES (30,1,21000,100,'LOW','Noise','',NULL,1,'Fixed',10),
+                           (31,1,21000,100,'LOW','Rattle','',NULL,1,'Fixed',11)
+                """.trimIndent(),
+            )
+            close()
+        }
+
+        helper.runMigrationsAndValidate(databaseName, 5, true, Migrations.MIGRATION_4_5).use { db ->
+            db.query("SELECT id,sourceType,sourceId FROM odometer_entries ORDER BY id").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals(1L, cursor.getLong(0))
+                assertEquals(true, cursor.isNull(1))
+                cursor.moveToNext()
+                assertEquals("FUEL", cursor.getString(1))
+                assertEquals(20L, cursor.getLong(2))
+                cursor.moveToNext()
+                assertEquals("SERVICE", cursor.getString(1))
+                assertEquals(10L, cursor.getLong(2))
+            }
+            db.query("SELECT serviceRecordId FROM problem_logs WHERE id=30").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals(10L, cursor.getLong(0))
+            }
+            db.query("SELECT serviceRecordId FROM problem_logs WHERE id=31").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals(true, cursor.isNull(0))
+            }
+            db.execSQL("PRAGMA foreign_keys=ON")
+            db.execSQL("DELETE FROM service_records WHERE id=10")
+            db.query("SELECT serviceRecordId FROM problem_logs WHERE id=30").use { cursor ->
+                cursor.moveToFirst()
+                assertEquals(true, cursor.isNull(0))
+            }
+        }
+    }
 }

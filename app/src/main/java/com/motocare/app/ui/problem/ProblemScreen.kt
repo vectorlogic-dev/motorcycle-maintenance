@@ -11,9 +11,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
@@ -23,6 +26,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.motocare.app.data.local.entity.ProblemLogEntity
+import com.motocare.app.data.local.entity.ServiceRecordEntity
 import com.motocare.app.ui.components.MotoCareEmptyState
 import com.motocare.app.ui.components.MotoCareLoadingState
 import com.motocare.app.ui.components.MotoCareNoMotorcycleState
@@ -96,7 +101,7 @@ fun ProblemScreen(
                 )
             }
             items(state.problems, key = { it.id }) { problem ->
-                Card(Modifier.fillMaxWidth().clickable(enabled = !problem.resolved) { resolving = problem }) {
+                Card(Modifier.fillMaxWidth().clickable { resolving = problem }) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(problem.symptom, fontWeight = FontWeight.SemiBold)
@@ -110,6 +115,16 @@ fun ProblemScreen(
                         Text(LocalDate.ofEpochDay(problem.dateEpochDay).asDisplayDate() + (problem.odometerKm?.let { " • $it km" } ?: ""))
                         if (problem.description.isNotBlank()) Text(problem.description)
                         if (problem.resolved && problem.resolution.isNotBlank()) Text("Resolution: ${problem.resolution}")
+                        problem.serviceRecordId?.let { serviceId ->
+                            state.services.firstOrNull { it.id == serviceId }?.let { service ->
+                                Text(
+                                    "Repair: ${LocalDate.ofEpochDay(service.serviceEpochDay).asDisplayDate()}" +
+                                        service.dealerOrMechanic.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
                         MotoCareRecordActions("issue", { editing = problem }, { deleteTarget = problem })
                     }
                 }
@@ -125,7 +140,17 @@ fun ProblemScreen(
         val existing = editing
         if (existing == null) viewModel.add(input) { adding = false } else viewModel.update(existing, input) { editing = null }
     }
-    resolving?.let { problem -> ResolveDialog(problem, { resolving = null }) { viewModel.resolve(problem, it); resolving = null } }
+    resolving?.let { problem ->
+        ResolveDialog(
+            problem = problem,
+            services = state.services,
+            onDismiss = { resolving = null },
+            onResolve = { resolution, serviceId ->
+                viewModel.resolve(problem, resolution, serviceId)
+                resolving = null
+            },
+        )
+    }
     deleteTarget?.let { problem ->
         MotoCareDeleteDialog(
             title = "Delete issue?",
@@ -180,7 +205,58 @@ private fun AddProblemDialog(existing: ProblemLogEntity?, currentKm: Long, onDis
 }
 
 @Composable
-private fun ResolveDialog(problem: ProblemLogEntity, onDismiss: () -> Unit, onResolve: (String) -> Unit) {
-    var resolution by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("Resolve ${problem.symptom}") }, text = { OutlinedTextField(resolution, { resolution = it }, label = { Text("Resolution") }, modifier = Modifier.fillMaxWidth()) }, confirmButton = { TextButton(enabled = resolution.isNotBlank(), onClick = { onResolve(resolution) }) { Text("Mark resolved") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+private fun ResolveDialog(
+    problem: ProblemLogEntity,
+    services: List<ServiceRecordEntity>,
+    onDismiss: () -> Unit,
+    onResolve: (String, Long?) -> Unit,
+) {
+    var resolution by remember(problem.id) { mutableStateOf(problem.resolution) }
+    var selectedServiceId by remember(problem.id) { mutableStateOf(problem.serviceRecordId) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (problem.resolved) "Update ${problem.symptom}" else "Resolve ${problem.symptom}") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    resolution,
+                    { resolution = it },
+                    label = { Text("Resolution") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Repair record (optional)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Link the service that fixed this issue so the repair remains traceable.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FilterChip(
+                    selected = selectedServiceId == null,
+                    onClick = { selectedServiceId = null },
+                    label = { Text("No linked repair") },
+                )
+                services.forEach { service ->
+                    val label = LocalDate.ofEpochDay(service.serviceEpochDay).asDisplayDate() +
+                        service.dealerOrMechanic.takeIf(String::isNotBlank)?.let { " • $it" }.orEmpty()
+                    FilterChip(
+                        selected = selectedServiceId == service.id,
+                        onClick = { selectedServiceId = service.id },
+                        label = { Text(label) },
+                    )
+                }
+                if (services.isEmpty()) {
+                    Text("No service records are available yet.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = resolution.isNotBlank(), onClick = { onResolve(resolution, selectedServiceId) }) {
+                Text(if (problem.resolved) "Save resolution" else "Mark resolved")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

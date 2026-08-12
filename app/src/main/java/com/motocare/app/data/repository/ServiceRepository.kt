@@ -44,7 +44,7 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
                     AttachmentReferenceEntity(ownerType = "SERVICE_RECORD", ownerId = recordId, uri = uri, mediaType = "image/*"),
                 )
             }
-            addGeneratedReading(record)
+            addGeneratedReading(record, recordId)
             syncCurrentOdometer(record.motorcycleId)
             recordId
         }
@@ -69,7 +69,7 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
             }
             affectedSchedules.forEach { syncSchedule(it) }
             syncCurrentOdometer(record.motorcycleId)
-            addGeneratedReading(record)
+            addGeneratedReading(record, record.id)
             syncCurrentOdometer(record.motorcycleId)
         }
 
@@ -104,15 +104,18 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
     }
 
     private suspend fun removeGeneratedReading(record: ServiceRecordEntity) {
-        database.odometerDao().deleteGenerated(
-            motorcycleId = record.motorcycleId,
-            readingKm = record.odometerKm,
-            recordedEpochDay = record.serviceEpochDay,
-            note = "Service record",
-        )
+        val deleted = database.odometerDao().deleteBySource(SOURCE_TYPE, record.id)
+        if (deleted == 0) {
+            database.odometerDao().deleteOneLegacyGenerated(
+                motorcycleId = record.motorcycleId,
+                readingKm = record.odometerKm,
+                recordedEpochDay = record.serviceEpochDay,
+                note = "Service record",
+            )
+        }
     }
 
-    private suspend fun addGeneratedReading(record: ServiceRecordEntity) {
+    private suspend fun addGeneratedReading(record: ServiceRecordEntity, recordId: Long) {
         database.odometerDao().insert(
             OdometerEntryEntity(
                 motorcycleId = record.motorcycleId,
@@ -120,6 +123,8 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
                 recordedAtEpochMillis = java.time.LocalDate.ofEpochDay(record.serviceEpochDay).asStoredDateMillis(),
                 recordedEpochDay = record.serviceEpochDay,
                 note = "Service record",
+                sourceType = SOURCE_TYPE,
+                sourceId = recordId,
             ),
         )
     }
@@ -129,4 +134,6 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
         val latest = database.odometerDao().latest(motorcycleId)?.readingKm ?: motorcycle.initialOdometerKm
         if (latest != motorcycle.currentOdometerKm) database.motorcycleDao().update(motorcycle.copy(currentOdometerKm = latest))
     }
+
+    private companion object { const val SOURCE_TYPE = "SERVICE" }
 }
