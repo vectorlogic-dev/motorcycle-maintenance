@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.0.6 - 2026-08-12
+
+- Linked fuel and service odometer readings to their source records so editing or deleting one cannot remove matching manual history
+- Protected source-generated odometer readings from direct deletion and identified their origin in odometer history
+- Added optional issue-to-service repair links with same-motorcycle validation and automatic unlinking when a service record is deleted
+- Preserved problem photo and video references when an issue is edited or resolved
+- Added a non-destructive Room 4 → 5 migration and version-5 backup format with restore compatibility for versions 1 through 4
+
 ## 1.0.5 - 2026-08-12
 
 - Updated the default parking expense to PHP 40 and added a confirmed dashboard shortcut with Undo

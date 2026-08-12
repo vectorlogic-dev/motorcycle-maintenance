@@ -13,6 +13,8 @@
 - Confirm an invalid or corrupted portable backup is rejected without replacing current records.
 - Restore a backup from onboarding and confirm included photos, receipts, and problem media still open.
 - Create and restore a records-only JSON backup to retain compatibility with earlier releases.
+- Edit and resolve an issue with attached media; confirm the media still opens and the issue can be linked to a service record for the same motorcycle.
+- Edit and delete fuel and service records; confirm only their linked odometer readings change and matching manual readings remain available.
 - Open every CSV export in a spreadsheet application.
 
 ## Store preparation
