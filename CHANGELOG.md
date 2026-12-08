@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.8 - 2026-12-09
+
+- Prioritize fuel economy, next maintenance, running costs, and urgent alerts on Home.
+- Default to PHP 35 parking and add dated batch catch-up with duplicate checking and Undo.
+- Keep monthly parking estimates separate from recorded expenses and skip fuel economy intervals that cross marked history gaps.
+- Preserve existing records with a Room 5 → 6 migration and include catch-up data in backups.
+
 ## 1.0.7 - 2026-12-09
 
 - Show the running fuel economy on each fill and the interval result when a full tank closes it.

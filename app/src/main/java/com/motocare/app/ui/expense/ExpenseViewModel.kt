@@ -1,13 +1,19 @@
 package com.motocare.app.ui.expense
 
+import com.motocare.app.domain.usecase.DEFAULT_PARKING_CENTAVOS
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.motocare.app.data.local.entity.ExpenseEntity
 import com.motocare.app.data.local.entity.MotorcycleEntity
+import com.motocare.app.data.local.entity.ParkingEstimateEntity
 import com.motocare.app.data.repository.ExpenseRepository
+import com.motocare.app.data.repository.HistoryCatchUpRepository
+import com.motocare.app.data.repository.SavedParkingBatch
 import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.PreferencesRepository
 import com.motocare.app.util.toCentavosOrNull
+import com.motocare.app.ui.components.RecordSaveController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,8 +29,9 @@ import javax.inject.Inject
 data class ExpenseUiState(
     val motorcycle: MotorcycleEntity? = null,
     val expenses: List<ExpenseEntity> = emptyList(),
-    val defaultParkingCentavos: Long = 4_000,
+    val defaultParkingCentavos: Long = DEFAULT_PARKING_CENTAVOS,
     val isLoading: Boolean = true,
+    val parkingEstimates: List<ParkingEstimateEntity> = emptyList(),
 ) {
     val todayTotalCentavos: Long get() = expenses.filter { it.dateEpochDay == LocalDate.now().toEpochDay() }.sumOf { it.amountCentavos }
     val monthTotalCentavos: Long get() {
@@ -51,14 +58,44 @@ class ExpenseViewModel @Inject constructor(
     motorcycles: MotorcycleRepository,
     private val preferences: PreferencesRepository,
     private val repository: ExpenseRepository,
+    private val catchUp: HistoryCatchUpRepository,
 ) : ViewModel() {
+    internal val catchUpSave = RecordSaveController(viewModelScope)
     private val selected = combine(motorcycles.activeMotorcycles, preferences.selectedMotorcycleId) { bikes, id ->
         bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull()
     }
-    private val expenses = selected.flatMapLatest { it?.let { bike -> repository.observe(bike.id) } ?: flowOf(emptyList()) }
-    val uiState = combine(selected, expenses, preferences.defaultParkingCentavos) { bike, costs, parking ->
-        ExpenseUiState(bike, costs, parking, isLoading = false)
+    private val history = selected.flatMapLatest { bike ->
+        if (bike == null) flowOf(Triple(null, emptyList(), emptyList())) else
+            combine(repository.observe(bike.id), catchUp.parkingEstimates(bike.id)) { costs, estimates -> Triple(bike, costs, estimates) }
+    }
+    val uiState = combine(history, preferences.defaultParkingCentavos) { (bike, costs, estimates), parking ->
+        ExpenseUiState(bike, costs, parking, isLoading = false, parkingEstimates = estimates)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExpenseUiState())
+
+    fun saveParkingBatch(dates: Set<LocalDate>, rate: Long, makeDefault: Boolean, onSaved: (SavedParkingBatch, Boolean) -> Unit) {
+        val id = uiState.value.motorcycle?.id ?: return
+        var result: SavedParkingBatch? = null
+        var defaultSaved = true
+        catchUpSave.save({ result?.let { onSaved(it, defaultSaved) } }) {
+            result = catchUp.addParkingBatch(id, dates, rate)
+            if (makeDefault) {
+                try {
+                    preferences.setDefaultParkingCentavos(rate)
+                } catch (_: java.io.IOException) {
+                    defaultSaved = false
+                }
+            }
+        }
+    }
+
+    suspend fun undoParkingBatch(batch: SavedParkingBatch) = catchUp.undoParkingBatch(batch)
+
+    fun saveEstimate(month: YearMonth, days: Int, rate: Long, onSaved: () -> Unit) {
+        val id = uiState.value.motorcycle?.id ?: return
+        catchUpSave.save(onSaved) { catchUp.saveParkingEstimate(id, month, days, rate) }
+    }
+
+    fun deleteEstimate(estimate: ParkingEstimateEntity) = viewModelScope.launch { catchUp.deleteParkingEstimate(estimate) }
 
     fun addParking() = viewModelScope.launch {
         uiState.value.motorcycle?.let { repository.addParking(it.id, uiState.value.defaultParkingCentavos) }

@@ -15,7 +15,8 @@ MotoCare is a private, offline-first Android app for tracking motorcycle mainten
 ## Features
 
 - Multiple motorcycle profiles with purchase details, drive and cooling equipment, masked optional identifiers, and restorable archiving
-- Compact dashboard quick logging, including confirmed PHP 40 parking with Undo, and a categorized all-actions menu
+- Home shows fuel economy, upcoming maintenance, recorded monthly running costs, and quick logging with a PHP 35 parking default
+- Catch up on known parking dates in a batch with Undo, record rough monthly parking estimates separately, and mark missing fill-ups
 - Date-aware odometer history with correction confirmation, backdated entries, automatic riding-rate summaries, and protected fuel/service readings
 - Research-backed editable starter maintenance schedules with mileage and time-based reminders, inactive-item restore, and permanent cleanup
 - Service history, problem tracking with optional linked repair records, and durable viewable or removable receipt and media references

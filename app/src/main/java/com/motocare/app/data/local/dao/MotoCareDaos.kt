@@ -168,6 +168,12 @@ interface ServiceDao {
 
 @Dao
 interface ExpenseDao {
+    @Query("SELECT DISTINCT dateEpochDay FROM expenses WHERE motorcycleId = :motorcycleId AND category = 'PARKING'")
+    suspend fun getParkingDays(motorcycleId: Long): List<Long>
+
+    @Query("DELETE FROM expenses WHERE motorcycleId = :motorcycleId AND category = 'PARKING' AND id IN (:ids)")
+    suspend fun deleteParkingBatch(motorcycleId: Long, ids: List<Long>)
+
     @Query("SELECT * FROM expenses WHERE motorcycleId = :motorcycleId ORDER BY dateEpochDay DESC, id DESC")
     fun observeForMotorcycle(motorcycleId: Long): Flow<List<ExpenseEntity>>
 

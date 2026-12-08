@@ -16,6 +16,7 @@ import com.motocare.app.data.local.entity.ProblemLogEntity
 import com.motocare.app.data.local.entity.ServiceRecordEntity
 import com.motocare.app.data.repository.ExpenseRepository
 import com.motocare.app.data.repository.FuelRepository
+import com.motocare.app.data.repository.HistoryCatchUpRepository
 import com.motocare.app.data.repository.MaintenanceRepository
 import com.motocare.app.data.repository.ProblemRepository
 import com.motocare.app.data.repository.ServiceRepository
@@ -132,6 +133,53 @@ class RepositoryOperationsTest {
         assertEquals(emptyList<MaintenanceScheduleEntity>(), maintenance.observeInactive(motorcycleId).first())
         assertEquals(serviceId, ServiceRepository(database).observe(motorcycleId).first().single().id)
         assertTrue(ServiceRepository(database).itemIds(serviceId).isEmpty())
+    }
+
+    @Test
+    fun parkingCatchUp_crossesMonthsSkipsDuplicatesAndUndoesOnlyNewRows() = runTest {
+        val bikeId = repository.add(
+            MotorcycleEntity(name = "Daily", manufacturer = "Honda", model = "Click", initialOdometerKm = 1, currentOdometerKm = 1),
+        )
+        val expenses = ExpenseRepository(database.expenseDao())
+        val catchUp = HistoryCatchUpRepository(database)
+        val january = java.time.LocalDate.of(2025, 1, 30)
+        val february = january.plusDays(2)
+        val existingId = expenses.addParking(bikeId, 4_000, january.plusDays(1))
+        val saved = catchUp.addParkingBatch(bikeId, setOf(january, january.plusDays(1), february), 3_500)
+
+        assertEquals(1, saved.skippedCount)
+        assertEquals(listOf(february, january.plusDays(1), january), expenses.observe(bikeId).first().map {
+            java.time.LocalDate.ofEpochDay(it.dateEpochDay)
+        })
+        val retry = catchUp.addParkingBatch(bikeId, setOf(january, february), 3_500)
+        assertTrue(retry.expenseIds.isEmpty())
+        catchUp.undoParkingBatch(saved)
+        assertEquals(existingId, expenses.observe(bikeId).first().single().id)
+    }
+
+    @Test
+    fun historyCatchUp_roundTripsEstimatesAndGapsInBackup() = runTest {
+        val bikeId = repository.add(
+            MotorcycleEntity(name = "Daily", manufacturer = "Honda", model = "Click", initialOdometerKm = 1, currentOdometerKm = 1),
+        )
+        val catchUp = HistoryCatchUpRepository(database)
+        val month = java.time.YearMonth.of(2025, 1)
+        catchUp.saveParkingEstimate(bikeId, month, 18, 3_500)
+        catchUp.addFuelGap(bikeId, month.atDay(1), month.atEndOfMonth())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val file = File.createTempFile("catch-up-", ".json", context.cacheDir)
+        try {
+            val backups = BackupRepository(context, database)
+            backups.writeJson(Uri.fromFile(file))
+            catchUp.deleteParkingEstimate(catchUp.parkingEstimates(bikeId).first().single())
+            catchUp.deleteFuelGap(catchUp.fuelGaps(bikeId).first().single())
+            backups.restoreJsonText(file.readText())
+            assertEquals(63_000L, catchUp.parkingEstimates(bikeId).first().single().totalCentavos)
+            assertEquals(month.atEndOfMonth().toEpochDay(), catchUp.fuelGaps(bikeId).first().single().endEpochDay)
+            assertTrue(ExpenseRepository(database.expenseDao()).observe(bikeId).first().isEmpty())
+        } finally {
+            file.delete()
+        }
     }
 
     @Test
@@ -613,7 +661,7 @@ class RepositoryOperationsTest {
 
         try {
             backups.writeJson(uri)
-            assertTrue(file.readText().contains("\"schemaVersion\": 5"))
+            assertTrue(file.readText().contains("\"schemaVersion\": 6"))
             backups.restoreJson(uri)
 
             assertEquals("Backup bike", repository.get(motorcycleId)?.name)

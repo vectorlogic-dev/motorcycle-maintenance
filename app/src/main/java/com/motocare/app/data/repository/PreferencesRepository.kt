@@ -1,5 +1,7 @@
 package com.motocare.app.data.repository
 
+import com.motocare.app.domain.usecase.DEFAULT_PARKING_CENTAVOS
+
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -38,7 +40,7 @@ class PreferencesRepository @Inject constructor(@param:ApplicationContext privat
     val currency: Flow<String> = context.dataStore.data.map { it[Keys.currency] ?: "PHP" }
     val distanceUnit: Flow<String> = context.dataStore.data.map { it[Keys.distanceUnit] ?: "km" }
     val dateFormat: Flow<String> = context.dataStore.data.map { it[Keys.dateFormat] ?: "dd/MM/yyyy" }
-    val defaultParkingCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultParkingCentavos] ?: 4_000L }
+    val defaultParkingCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultParkingCentavos] ?: DEFAULT_PARKING_CENTAVOS }
     val defaultFuelPriceCentavos: Flow<Long> = context.dataStore.data.map { it[Keys.defaultFuelPriceCentavos] ?: 7_000L }
     val staleOdometerDays: Flow<Int> = context.dataStore.data.map { it[Keys.staleOdometerDays] ?: 14 }
     val theme: Flow<String> = context.dataStore.data.map { it[Keys.theme] ?: "SYSTEM" }

@@ -1,5 +1,7 @@
 package com.motocare.app.ui.dashboard
 
+import com.motocare.app.domain.usecase.DEFAULT_PARKING_CENTAVOS
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.motocare.app.data.local.dao.PhaseTwoDao
@@ -8,6 +10,7 @@ import com.motocare.app.data.local.entity.MotorcycleEntity
 import com.motocare.app.data.repository.ExpenseRepository
 import com.motocare.app.data.repository.ComplianceRepository
 import com.motocare.app.data.repository.FuelRepository
+import com.motocare.app.data.repository.HistoryCatchUpRepository
 import com.motocare.app.data.repository.LoanRepository
 import com.motocare.app.data.repository.MaintenanceRepository
 import com.motocare.app.data.repository.MotorcycleRepository
@@ -15,7 +18,6 @@ import com.motocare.app.data.repository.OdometerRepository
 import com.motocare.app.data.repository.PreferencesRepository
 import com.motocare.app.data.repository.ProblemRepository
 import com.motocare.app.data.repository.ServiceRepository
-import com.motocare.app.domain.model.CostSummary
 import com.motocare.app.domain.model.CoverageAssessment
 import com.motocare.app.domain.model.FuelSummary
 import com.motocare.app.domain.model.LoanSummary
@@ -31,8 +33,8 @@ import com.motocare.app.domain.usecase.FuelEconomyCalculator
 import com.motocare.app.domain.usecase.LoanCalculator
 import com.motocare.app.domain.usecase.MaintenanceCalculator
 import com.motocare.app.domain.usecase.OdometerCalculator
-import com.motocare.app.domain.usecase.OwnershipCostTimeline
 import com.motocare.app.ui.statsFor
+import com.motocare.app.util.recordedDate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,18 +56,18 @@ data class DashboardUiState(
     val odometerStats: OdometerStats = OdometerStats(),
     val coverage: CoverageAssessment? = null,
     val loan: LoanSummary? = null,
-    val cost: CostSummary = CostSummary(0, 0, 0, 0, null, null, null),
     val fuel: FuelSummary = FuelSummary(),
     val monthFuelCentavos: Long = 0,
     val monthParkingCentavos: Long = 0,
     val registration: RegistrationRecordEntity? = null,
     val insurance: InsuranceRecordEntity? = null,
     val unresolvedProblems: List<ProblemLogEntity> = emptyList(),
+    val latestOdometerDate: LocalDate? = null,
+    val monthRunningCentavos: Long = 0,
+    val monthParkingEstimateCentavos: Long? = null,
+    val latestFuelGapEnd: Long? = null,
     val isLoading: Boolean = true,
 ) {
-    val needsAttentionCount: Int get() = schedules.count {
-        it.assessment.status == MaintenanceStatus.DUE_SOON || it.assessment.status == MaintenanceStatus.DUE
-    }
     val overdueCount: Int get() = schedules.count { it.assessment.status == MaintenanceStatus.OVERDUE }
     val nextSchedule: ScheduleRow? get() = schedules
         .filter { it.schedule.nextDueEpochDay != null || it.schedule.nextDueOdometerKm != null }
@@ -99,6 +101,7 @@ class DashboardViewModel @Inject constructor(
     maintenance: MaintenanceRepository,
     private val expensesRepository: ExpenseRepository,
     fuelRepository: FuelRepository,
+    catchUp: HistoryCatchUpRepository,
     serviceRepository: ServiceRepository,
     complianceRepository: ComplianceRepository,
     problemRepository: ProblemRepository,
@@ -111,7 +114,6 @@ class DashboardViewModel @Inject constructor(
     costCalculator: CostSummaryCalculator,
     fuelCalculator: FuelEconomyCalculator,
     loanCalculator: LoanCalculator,
-    ownershipCostTimeline: OwnershipCostTimeline,
 ) : ViewModel() {
     private val selection = combine(motorcycles.activeMotorcycles, preferences.selectedMotorcycleId) { bikes, preferred ->
         bikes to (bikes.firstOrNull { it.id == preferred } ?: bikes.firstOrNull())
@@ -124,52 +126,78 @@ class DashboardViewModel @Inject constructor(
     private val payments = selectedId.flatMapLatest { id -> id?.let(loanRepository::observePayments) ?: flowOf(emptyList()) }
     private val expenses = selectedId.flatMapLatest { id -> id?.let(expensesRepository::observe) ?: flowOf(emptyList()) }
     private val fuelEntries = selectedId.flatMapLatest { id -> id?.let(fuelRepository::observe) ?: flowOf(emptyList()) }
+    private val fuelGaps = selectedId.flatMapLatest { id -> id?.let(catchUp::fuelGaps) ?: flowOf(emptyList()) }
+    private val parkingEstimates = selectedId.flatMapLatest { id -> id?.let(catchUp::parkingEstimates) ?: flowOf(emptyList()) }
     private val services = selectedId.flatMapLatest { id -> id?.let(serviceRepository::observe) ?: flowOf(emptyList()) }
     private val registration = selectedId.flatMapLatest { id -> id?.let(complianceRepository::observeRegistration) ?: flowOf(null) }
     private val insurance = selectedId.flatMapLatest { id -> id?.let(complianceRepository::observeInsurance) ?: flowOf(null) }
     private val problems = selectedId.flatMapLatest { id -> id?.let(problemRepository::observe) ?: flowOf(emptyList()) }
 
     private val base = combine(selection, schedules, readings) { (bikes, selected), plans, entries ->
-        val stats = odometerCalculator.statsFor(selected, entries)
+        val selectedReadings = entries.filter { it.motorcycleId == selected?.id }
+        val stats = odometerCalculator.statsFor(selected, selectedReadings)
         Triple(
             DashboardUiState(
                 motorcycles = bikes,
                 selected = selected,
-                schedules = plans.map { ScheduleRow(it, maintenanceCalculator.assess(it, selected?.currentOdometerKm ?: 0)) },
+                schedules = plans.filter { it.motorcycleId == selected?.id }
+                    .map { ScheduleRow(it, maintenanceCalculator.assess(it, selected?.currentOdometerKm ?: 0)) },
                 odometerStats = stats,
+                latestOdometerDate = selectedReadings.firstOrNull()?.recordedDate()
+                    ?: selected?.initialOdometerEpochDay?.let(LocalDate::ofEpochDay),
                 isLoading = false,
             ),
             selected,
             stats,
         )
     }
-    private val ownershipActivity = combine(expenses, fuelEntries, services) { costs, fills, history -> Triple(costs, fills, history) }
+    private val ownershipActivity = combine(
+        combine(expenses, fuelEntries, services) { costs, fills, history -> Triple(costs, fills, history) },
+        fuelGaps,
+        parkingEstimates,
+    ) { activity, gaps, estimates -> Triple(activity, gaps, estimates) }
     private val finance = combine(loan, payments) { agreement, installments -> agreement to installments }
     private val phaseThree = combine(registration, insurance, problems) { registrationRecord, insuranceRecord, issues -> Triple(registrationRecord, insuranceRecord, issues) }
 
     val uiState = combine(base, coverage, ownershipActivity, finance, phaseThree) { (state, selected, stats), plan, activity, financeData, records ->
-        val (costs, fills, history) = activity
-        val (agreement, installments) = financeData
+        val (transactions, allGaps, estimates) = activity
+        val (allCosts, allFills, allServices) = transactions
+        val costs = allCosts.filter { it.motorcycleId == selected?.id }
+        val fills = allFills.filter { it.motorcycleId == selected?.id }
+        val history = allServices.filter { it.motorcycleId == selected?.id }
+        val gaps = allGaps.filter { it.motorcycleId == selected?.id }
+        val (savedAgreement, savedInstallments) = financeData
+        val agreement = savedAgreement?.takeIf { it.motorcycleId == selected?.id }
+        val installments = savedInstallments.filter { it.loanId == agreement?.id }
         val (registrationRecord, insuranceRecord, issues) = records
         val loanSummary = agreement?.let { loanCalculator.calculate(it, installments) }
         val month = YearMonth.now()
-        val ownershipCosts = ownershipCostTimeline.build(selected, agreement, installments)
-        val baseCost = costCalculator.calculate(costs, fills, history, stats.travelledKm, ownershipCosts)
+        val runningCosts = costCalculator.calculate(costs.filterNot { it.category == "LOAN_PAYMENT" }, fills, history, stats.travelledKm)
         state.copy(
-            coverage = if (plan != null && selected != null) coverageCalculator.assess(plan, selected.currentOdometerKm, stats.averageKmPerDay) else null,
+            coverage = if (plan != null && selected != null && plan.motorcycleId == selected.id) {
+                coverageCalculator.assess(plan, selected.currentOdometerKm, stats.averageKmPerDay)
+            } else null,
             loan = loanSummary,
-            cost = baseCost,
-            fuel = fuelCalculator.calculate(fills),
+            fuel = fuelCalculator.calculate(fills, gaps),
+            latestFuelGapEnd = gaps.maxOfOrNull { it.endEpochDay },
+            monthRunningCentavos = runningCosts.monthCentavos,
+            monthParkingEstimateCentavos = estimates.firstOrNull {
+                it.motorcycleId == selected?.id && it.monthEpochDay == month.atDay(1).toEpochDay()
+            }?.totalCentavos,
             monthFuelCentavos = fills.filter { YearMonth.from(LocalDate.ofEpochDay(it.dateEpochDay)) == month }.sumOf { it.totalCostCentavos },
             monthParkingCentavos = costs.filter { it.category == "PARKING" && YearMonth.from(LocalDate.ofEpochDay(it.dateEpochDay)) == month }.sumOf { it.amountCentavos },
-            registration = registrationRecord ?: selected?.registrationExpiryEpochDay?.let { RegistrationRecordEntity(motorcycleId = selected.id, expiryEpochDay = it, plateNumber = selected.plateNumber) },
-            insurance = insuranceRecord ?: selected?.insuranceExpiryEpochDay?.let { InsuranceRecordEntity(motorcycleId = selected.id, expiryEpochDay = it) },
-            unresolvedProblems = issues.filterNot { it.resolved },
+            registration = registrationRecord?.takeIf { it.motorcycleId == selected?.id }
+                ?: selected?.registrationExpiryEpochDay?.let { RegistrationRecordEntity(motorcycleId = selected.id, expiryEpochDay = it, plateNumber = selected.plateNumber) },
+            insurance = insuranceRecord?.takeIf { it.motorcycleId == selected?.id }
+                ?: selected?.insuranceExpiryEpochDay?.let { InsuranceRecordEntity(motorcycleId = selected.id, expiryEpochDay = it) },
+            unresolvedProblems = issues.filter { it.motorcycleId == selected?.id && !it.resolved },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DashboardUiState())
 
     val defaultParkingCentavos = preferences.defaultParkingCentavos
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 4_000L)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DEFAULT_PARKING_CENTAVOS)
+    val staleOdometerDays = preferences.staleOdometerDays
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 14)
 
     fun selectMotorcycle(id: Long) = viewModelScope.launch { preferences.selectMotorcycle(id) }
 

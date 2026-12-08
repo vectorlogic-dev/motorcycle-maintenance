@@ -162,6 +162,11 @@ private fun MainNavigation(
                     onAddExpense = { navController.navigate("expenses/add") },
                     onLoan = { navController.navigate("loan") },
                     onIssues = { navController.navigate("problems/add") },
+                    onFuelHistory = { navController.navigate("fuel") },
+                    onReports = { navController.navigate("reports") },
+                    onDocuments = { navController.navigate("documents") },
+                    onProblemHistory = { navController.navigate("problems") },
+                    onParkingCatchUp = { navController.navigate("expenses/catch-up") },
                 )
             }
             composable("motorcycles") { MotorcyclesScreen(contentPadding = padding) }
@@ -192,6 +197,7 @@ private fun MainNavigation(
             composable("fuel/add") { FuelScreen(onBack = navController::popBackStack, onManageMotorcycles = { navController.navigate("motorcycles") }, startWithAdd = true) }
             composable("expenses") { ExpenseScreen(onBack = navController::popBackStack, onManageMotorcycles = { navController.navigate("motorcycles") }) }
             composable("expenses/add") { ExpenseScreen(onBack = navController::popBackStack, onManageMotorcycles = { navController.navigate("motorcycles") }, startWithAdd = true) }
+            composable("expenses/catch-up") { ExpenseScreen(onBack = navController::popBackStack, onManageMotorcycles = { navController.navigate("motorcycles") }, startWithCatchUp = true) }
             composable("loan") { LoanScreen(onBack = navController::popBackStack, onManageMotorcycles = { navController.navigate("motorcycles") }) }
             composable("records") {
                 RecordsHubScreen(

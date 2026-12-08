@@ -26,6 +26,7 @@ import com.motocare.app.domain.usecase.FuelEconomyCalculator
 import com.motocare.app.ui.dashboard.ScheduleRow
 import com.motocare.app.ui.fuel.AddFuelDialog
 import com.motocare.app.ui.fuel.FuelEntryCard
+import com.motocare.app.ui.expense.ParkingCatchUpDialog
 import com.motocare.app.ui.maintenance.MaintenanceCard
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -34,6 +35,30 @@ import org.junit.Test
 
 class CriticalScreensTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun parkingCatchUp_reviewsSelectedDatesBeforeSaving() {
+        var saved = emptySet<LocalDate>()
+        var rate = 0L
+        compose.setContent {
+            MaterialTheme {
+                ParkingCatchUpDialog(
+                    bikeName = "Daily", defaultRate = 3_500, existing = emptySet(), estimates = emptyList(),
+                    saving = false, onDismiss = {},
+                    onBatch = { dates, amount, _ -> saved = dates; rate = amount },
+                    onEstimate = { _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("Review dates").assertIsNotEnabled()
+        compose.onNodeWithText("Select weekdays in range").performScrollTo().performClick()
+        compose.onNodeWithText("Review dates").performClick()
+        compose.onNodeWithText("Save dates").assertIsDisplayed()
+        assertEquals(emptySet<LocalDate>(), saved)
+        compose.onNodeWithText("Save dates").performClick()
+        assertEquals(3_500L, rate)
+        assertEquals(true, saved.isNotEmpty() && saved.all { it.dayOfWeek.value <= 5 })
+    }
 
     @Test
     fun fuelHistory_distinguishesTankEconomyFromRunningAverage() {

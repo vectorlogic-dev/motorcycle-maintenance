@@ -2,6 +2,9 @@ package com.motocare.app.data.local
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import com.motocare.app.data.local.dao.HistoryCatchUpDao
+import com.motocare.app.data.local.entity.FuelHistoryGapEntity
+import com.motocare.app.data.local.entity.ParkingEstimateEntity
 import com.motocare.app.data.local.dao.MaintenanceDao
 import com.motocare.app.data.local.dao.ExpenseDao
 import com.motocare.app.data.local.dao.FuelDao
@@ -43,8 +46,10 @@ import com.motocare.app.data.local.entity.ServiceRecordItemEntity
         ProblemLogEntity::class,
         CoveragePlanEntity::class,
         AttachmentReferenceEntity::class,
+        ParkingEstimateEntity::class,
+        FuelHistoryGapEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class MotoCareDatabase : RoomDatabase() {
@@ -58,4 +63,5 @@ abstract class MotoCareDatabase : RoomDatabase() {
     abstract fun loanDao(): LoanDao
     abstract fun phaseThreeDao(): PhaseThreeDao
     abstract fun attachmentDao(): AttachmentDao
+    abstract fun historyCatchUpDao(): HistoryCatchUpDao
 }

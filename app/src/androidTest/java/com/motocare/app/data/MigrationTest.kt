@@ -21,6 +21,33 @@ class MigrationTest {
     )
 
     @Test
+    fun migrate5To6_preservesExpensesAndAddsEmptyCatchUpTables() {
+        val name = "migration-test-5-6"
+        helper.createDatabase(name, 5).use { db ->
+            db.execSQL(
+                """INSERT INTO motorcycles
+                    (id,name,manufacturer,model,variant,purchaseType,seller,secondHand,driveType,coolingType,
+                    initialOdometerKm,currentOdometerKm,plateNumber,engineNumber,chassisNumber,isFinanced,notes,archived,createdAtEpochMillis)
+                    VALUES (1,'Bike','Honda','Click','','CASH','',0,'BELT','LIQUID',1,100,'','','',0,'',0,0)""",
+            )
+            db.execSQL(
+                """INSERT INTO expenses (motorcycleId,dateEpochDay,category,amountCentavos,description,paymentMethod,vendor)
+                    VALUES (1,21000,'PARKING',4000,'Parking','','')""",
+            )
+        }
+        helper.runMigrationsAndValidate(name, 6, true, Migrations.MIGRATION_5_6).use { db ->
+            db.query("SELECT amountCentavos FROM expenses").use {
+                it.moveToFirst()
+                assertEquals(4_000L, it.getLong(0))
+            }
+            db.query("SELECT (SELECT COUNT(*) FROM parking_estimates) + (SELECT COUNT(*) FROM fuel_history_gaps)").use {
+                it.moveToFirst()
+                assertEquals(0, it.getInt(0))
+            }
+        }
+    }
+
+    @Test
     fun migrate1To2_preservesMotorcycleAndAddsOwnershipFields() {
         val databaseName = "migration-test-1-2"
         helper.createDatabase(databaseName, 1).apply {

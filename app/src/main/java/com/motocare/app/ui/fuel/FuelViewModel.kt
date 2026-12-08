@@ -3,8 +3,10 @@ package com.motocare.app.ui.fuel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.motocare.app.data.local.entity.FuelEntryEntity
+import com.motocare.app.data.local.entity.FuelHistoryGapEntity
 import com.motocare.app.data.local.entity.MotorcycleEntity
 import com.motocare.app.data.repository.FuelRepository
+import com.motocare.app.data.repository.HistoryCatchUpRepository
 import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.PreferencesRepository
 import com.motocare.app.domain.model.FuelSummary
@@ -17,7 +19,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -29,6 +30,7 @@ data class FuelUiState(
     val summary: FuelSummary = FuelSummary(),
     val defaultPriceCentavos: Long = 7_000,
     val isLoading: Boolean = true,
+    val gaps: List<FuelHistoryGapEntity> = emptyList(),
 )
 
 data class FuelInput(
@@ -47,6 +49,7 @@ class FuelViewModel @Inject constructor(
     motorcycles: MotorcycleRepository,
     preferences: PreferencesRepository,
     private val repository: FuelRepository,
+    private val catchUp: HistoryCatchUpRepository,
     calculator: FuelEconomyCalculator,
 ) : ViewModel() {
     internal val recordSave = RecordSaveController(viewModelScope)
@@ -54,11 +57,19 @@ class FuelViewModel @Inject constructor(
         bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull()
     }
     private val selectedFuelHistory = selected.flatMapLatest { bike ->
-        if (bike == null) flowOf(null to emptyList()) else repository.observe(bike.id).map { bike to it }
+        if (bike == null) flowOf(Triple(null, emptyList(), emptyList())) else
+            combine(repository.observe(bike.id), catchUp.fuelGaps(bike.id)) { fills, gaps -> Triple(bike, fills, gaps) }
     }
-    val uiState = combine(selectedFuelHistory, preferences.defaultFuelPriceCentavos) { (bike, fills), price ->
-        FuelUiState(bike, fills, calculator.calculate(fills), price, isLoading = false)
+    val uiState = combine(selectedFuelHistory, preferences.defaultFuelPriceCentavos) { (bike, fills, gaps), price ->
+        FuelUiState(bike, fills, calculator.calculate(fills, gaps), price, isLoading = false, gaps = gaps)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FuelUiState())
+
+    fun addGap(start: LocalDate, end: LocalDate, onSaved: () -> Unit) {
+        val bikeId = uiState.value.motorcycle?.id ?: return
+        recordSave.save(onSaved) { catchUp.addFuelGap(bikeId, start, end) }
+    }
+
+    fun deleteGap(gap: FuelHistoryGapEntity) = viewModelScope.launch { catchUp.deleteFuelGap(gap) }
 
     fun add(input: FuelInput, onSaved: () -> Unit) = save(input, null, onSaved)
 

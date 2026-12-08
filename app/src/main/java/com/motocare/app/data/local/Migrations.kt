@@ -4,6 +4,29 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 object Migrations {
+    val MIGRATION_5_6 = object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE parking_estimates (
+                    motorcycleId INTEGER NOT NULL, monthEpochDay INTEGER NOT NULL, days INTEGER NOT NULL,
+                    rateCentavos INTEGER NOT NULL, PRIMARY KEY(motorcycleId, monthEpochDay),
+                    FOREIGN KEY(motorcycleId) REFERENCES motorcycles(id) ON DELETE CASCADE
+                )""",
+            )
+            db.execSQL(
+                """CREATE TABLE fuel_history_gaps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, motorcycleId INTEGER NOT NULL,
+                    startEpochDay INTEGER NOT NULL, endEpochDay INTEGER NOT NULL,
+                    FOREIGN KEY(motorcycleId) REFERENCES motorcycles(id) ON DELETE CASCADE
+                )""",
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX index_fuel_history_gaps_motorcycleId_startEpochDay_endEpochDay " +
+                    "ON fuel_history_gaps(motorcycleId, startEpochDay, endEpochDay)",
+            )
+        }
+    }
+
     val MIGRATION_1_2 = object : Migration(1, 2) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE motorcycles ADD COLUMN purchaseType TEXT NOT NULL DEFAULT 'UNKNOWN'")

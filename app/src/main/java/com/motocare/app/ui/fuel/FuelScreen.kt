@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,7 @@ import com.motocare.app.ui.components.MotoCareDeleteDialog
 import com.motocare.app.ui.components.MotoCareRecordActions
 import com.motocare.app.ui.components.RecordSaveMessage
 import com.motocare.app.data.local.entity.FuelEntryEntity
+import com.motocare.app.data.local.entity.FuelHistoryGapEntity
 import com.motocare.app.domain.model.FuelEntryEconomy
 import java.time.LocalDate
 import java.time.YearMonth
@@ -85,6 +87,8 @@ fun FuelScreen(
     var showTrends by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<FuelEntryEntity?>(null) }
     var deleteTarget by remember { mutableStateOf<FuelEntryEntity?>(null) }
+    var markGap by rememberSaveable { mutableStateOf(false) }
+    var removeGap by remember { mutableStateOf<FuelHistoryGapEntity?>(null) }
     LaunchedEffect(startWithAdd, state.motorcycle?.id) {
         if (startWithAdd && !startAddHandled && state.motorcycle != null) {
             showAdd = true
@@ -112,10 +116,23 @@ fun FuelScreen(
                         value = state.summary.averageKmPerLitre?.let { "%.1f km/L".format(it) } ?: "No economy yet",
                         detail = "This month ${(state.summary.monthlySpendingCentavos[YearMonth.now().toString()] ?: 0).asPeso()}" +
                             (if (state.summary.averageKmPerLitre != null) " • Best $best • Worst $worst km/L" else "\nLog two full tanks with distance between them.") +
+                            (if (state.gaps.isNotEmpty()) "\nIntervals crossing marked gaps are excluded." else "") +
                             (state.summary.fuelCostPerKmCentavos?.let { "\nFuel cost ${(it.toLong()).asPeso()}/km" } ?: ""),
                         icon = Icons.Outlined.LocalGasStation,
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     )
+                }
+                item {
+                    TextButton(onClick = { markGap = true }) { Text("Mark missing fill-ups") }
+                }
+                items(state.gaps, key = { "gap-${it.id}" }) { gap ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Missing fill-ups", style = MaterialTheme.typography.titleSmall)
+                            Text("${LocalDate.ofEpochDay(gap.startEpochDay).asDisplayDate()} – ${LocalDate.ofEpochDay(gap.endEpochDay).asDisplayDate()}")
+                            TextButton(onClick = { removeGap = gap }) { Text("Remove gap") }
+                        }
+                    }
                 }
                 if (state.entries.isNotEmpty()) item {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -181,7 +198,22 @@ fun FuelScreen(
             if (existing == null) viewModel.add(input) { showAdd = false } else viewModel.update(existing, input) { editing = null }
         },
     )
+    if (markGap && state.motorcycle != null) key(state.motorcycle?.id) {
+        FuelGapDialog(
+            saving = saveState.isSaving,
+            onDismiss = { markGap = false },
+            onSave = { start, end -> viewModel.addGap(start, end) { markGap = false } },
+        )
+    }
     RecordSaveMessage(saveState, viewModel.recordSave::dismissMessage, viewModel.recordSave::confirmCorrection)
+    removeGap?.let { gap ->
+        MotoCareDeleteDialog(
+            title = "Remove fuel history gap?",
+            detail = "Remove this marker once the missing fill-ups have been recorded. Fuel economy will be recalculated.",
+            onConfirm = { viewModel.deleteGap(gap); removeGap = null },
+            onDismiss = { removeGap = null },
+        )
+    }
     deleteTarget?.let { entry ->
         MotoCareDeleteDialog(
             title = "Delete fuel entry?",
@@ -190,6 +222,28 @@ fun FuelScreen(
             onDismiss = { deleteTarget = null },
         )
     }
+}
+
+@Composable
+private fun FuelGapDialog(saving: Boolean, onDismiss: () -> Unit, onSave: (LocalDate, LocalDate) -> Unit) {
+    val today = LocalDate.now()
+    var start by remember { mutableStateOf(today.minusMonths(1)) }
+    var end by remember { mutableStateOf(today.minusDays(1)) }
+    val valid = start <= end && end <= today
+    AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text("Mark missing fill-ups") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Choose the dates when fuel records are missing. The next full tank after this gap starts a fresh calculation.")
+                MotoCareDateField(start, { start = it }, label = "First missing date")
+                MotoCareDateField(end, { end = it }, label = "Last missing date")
+                if (!valid) Text("Choose an ordered date range ending today or earlier.", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = { TextButton(enabled = valid && !saving, onClick = { onSave(start, end) }) { Text("Save gap") } },
+        dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

@@ -3,8 +3,10 @@ package com.motocare.app.ui.reports
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.motocare.app.data.local.entity.MotorcycleEntity
+import com.motocare.app.data.local.entity.ParkingEstimateEntity
 import com.motocare.app.data.repository.ExpenseRepository
 import com.motocare.app.data.repository.FuelRepository
+import com.motocare.app.data.repository.HistoryCatchUpRepository
 import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.OdometerRepository
 import com.motocare.app.data.repository.PreferencesRepository
@@ -33,6 +35,7 @@ data class ReportsUiState(
     val monthlyDistance: List<MonthlyPoint> = emptyList(),
     val costSummary: CostSummary = CostSummary(0, 0, 0, 0, null, null, null),
     val isLoading: Boolean = true,
+    val parkingEstimates: List<ParkingEstimateEntity> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,6 +51,7 @@ class ReportsViewModel @Inject constructor(
     odometerCalculator: OdometerCalculator,
     costCalculator: CostSummaryCalculator,
     ownershipCostTimeline: OwnershipCostTimeline,
+    catchUp: HistoryCatchUpRepository,
 ) : ViewModel() {
     private val selected = combine(motorcycles.activeMotorcycles, preferences.selectedMotorcycleId) { bikes, id -> bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull() }
     private val selectedId = selected.flatMapLatest { flowOf(it?.id) }
@@ -64,7 +68,8 @@ class ReportsViewModel @Inject constructor(
         Triple(readings, loan, payments)
     }
 
-    val uiState = combine(selected, activity, mobilityAndFinance) { bike, activityData, financeData ->
+    private val estimates = selectedId.flatMapLatest { it?.let(catchUp::parkingEstimates) ?: flowOf(emptyList()) }
+    val uiState = combine(selected, activity, mobilityAndFinance, estimates) { bike, activityData, financeData, parkingEstimates ->
         val (costs, fills, history) = activityData
         val (readings, loan, payments) = financeData
         val months = (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }
@@ -83,6 +88,7 @@ class ReportsViewModel @Inject constructor(
             monthlyDistance = months.map { MonthlyPoint(it, stats.travelledByMonth[it.toString()] ?: 0) },
             costSummary = costCalculator.calculate(costs, fills, history, stats.travelledKm, ownershipCosts),
             isLoading = false,
+            parkingEstimates = parkingEstimates.filter { it.motorcycleId == bike?.id },
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportsUiState())
 }

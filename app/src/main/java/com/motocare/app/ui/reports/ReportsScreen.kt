@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.motocare.app.util.asPeso
 import com.motocare.app.ui.components.MotoCareLoadingState
 import com.motocare.app.ui.components.MotoCareNoMotorcycleState
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -58,6 +59,14 @@ fun ReportsScreen(
             }
             SummaryCard("Ownership cost per km", state.costSummary.costPerKmCentavos?.toLong()?.asPeso()?.plus(" / km") ?: "Not enough mileage", Modifier.fillMaxWidth())
             NativeBarChart("Monthly ownership cost", state.monthlyCosts, { it.asPeso() }, MaterialTheme.colorScheme.primary)
+            if (state.parkingEstimates.isNotEmpty()) {
+                Text("Monthly parking estimates", style = MaterialTheme.typography.titleMedium)
+                Text("Shown separately from recorded ownership costs.")
+                state.parkingEstimates.forEach { estimate ->
+                    val month = LocalDate.ofEpochDay(estimate.monthEpochDay).format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+                    SummaryCard(month, "${estimate.totalCentavos.asPeso()} • ${estimate.days} days", Modifier.fillMaxWidth())
+                }
+            }
             NativeBarChart("Kilometres travelled", state.monthlyDistance, { "${"%,d".format(it)} km" }, MaterialTheme.colorScheme.tertiary)
         }
         }

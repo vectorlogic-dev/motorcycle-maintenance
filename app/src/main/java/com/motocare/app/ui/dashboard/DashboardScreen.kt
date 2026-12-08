@@ -23,6 +23,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.LocalGasStation
 import androidx.compose.material.icons.outlined.LocalParking
+import androidx.compose.material.icons.outlined.Wallet
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.ReportProblem
 import androidx.compose.material.icons.outlined.Speed
@@ -59,14 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.motocare.app.domain.model.MaintenanceStatus
 import com.motocare.app.data.local.entity.MotorcycleEntity
 import com.motocare.app.ui.components.MotoCareLoadingState
 import com.motocare.app.ui.components.MotoCarePageHeader
 import com.motocare.app.ui.components.MotoCareSectionHeader
-import com.motocare.app.ui.components.MotoCareStatusPill
-import com.motocare.app.ui.components.MotoCareSummaryCard
-import com.motocare.app.ui.theme.motoCareStatusColors
 import com.motocare.app.util.asDisplayDate
 import com.motocare.app.util.asPeso
 import kotlin.math.max
@@ -86,10 +83,16 @@ fun DashboardScreen(
     onAddExpense: () -> Unit,
     onLoan: () -> Unit,
     onIssues: () -> Unit,
+    onFuelHistory: () -> Unit,
+    onReports: () -> Unit,
+    onDocuments: () -> Unit,
+    onProblemHistory: () -> Unit,
+    onParkingCatchUp: () -> Unit,
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val parkingDefault by viewModel.defaultParkingCentavos.collectAsStateWithLifecycle()
+    val staleOdometerDays by viewModel.staleOdometerDays.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showParkingConfirmation by remember { mutableStateOf(false) }
@@ -103,7 +106,7 @@ fun DashboardScreen(
             Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-        MotoCarePageHeader(title = "MotoCare", subtitle = "Ready for the road ahead", icon = Icons.Outlined.TwoWheeler)
+        MotoCarePageHeader(title = "MotoCare", icon = Icons.Outlined.TwoWheeler)
         val selected = state.selected
         if (selected == null) {
             EmptyDashboard(onManageMotorcycles)
@@ -111,16 +114,71 @@ fun DashboardScreen(
         }
         MotorcycleSelector(state.motorcycles, selected, viewModel::selectMotorcycle)
         Text("${selected.manufacturer} ${selected.model} ${selected.variant}", style = MaterialTheme.typography.titleMedium)
-        selected.purchaseDateEpochDay?.let {
-            val date = LocalDate.ofEpochDay(it)
-            Text("Purchased ${date.asDisplayDate()} • owned ${ChronoUnit.MONTHS.between(date, LocalDate.now()).coerceAtLeast(0)} months")
+        Text(
+            "${"%,d".format(selected.currentOdometerKm)} km • " +
+                (state.latestOdometerDate?.let { "Recorded ${it.asDisplayDate()}" } ?: "Reading date unavailable"),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val today = LocalDate.now()
+        val odometerDate = state.latestOdometerDate
+        if (odometerDate == null || ChronoUnit.DAYS.between(odometerDate, today) >= staleOdometerDays) {
+            TextButton(onClick = onAddOdometer) { Text("Update odometer") }
         }
-        MotoCareSummaryCard(
-            label = "Current odometer",
-            value = "${"%,d".format(selected.currentOdometerKm)} km",
-            detail = "Avg ${"%.1f".format(state.odometerStats.averageKmPerDay)} km/day • ${"%.0f".format(state.odometerStats.averageKmPerMonth)} km/month",
-            icon = Icons.Outlined.Speed,
-            modifier = Modifier.fillMaxWidth(),
+        val alerts = buildList {
+            if (state.overdueCount > 0) {
+                val label = if (state.overdueCount == 1) "1 overdue maintenance item" else "${state.overdueCount} overdue maintenance items"
+                add(label to onMaintenance)
+            }
+            listOf("Registration" to state.registration?.expiryEpochDay, "Insurance" to state.insurance?.expiryEpochDay)
+                .forEach { (name, expiry) ->
+                    expiry?.let { LocalDate.ofEpochDay(it) }?.let { date ->
+                        val days = ChronoUnit.DAYS.between(today, date)
+                        if (days <= 30) add("$name ${if (days < 0) "expired" else "expires"} ${date.asDisplayDate()}" to onDocuments)
+                    }
+                }
+            state.unresolvedProblems.filter { it.severity in setOf("HIGH", "CRITICAL") }.let { issues ->
+                val issue = issues.firstOrNull()
+                if (issue != null) {
+                    val title = if (issues.size == 1) issue.symptom else "${issues.size} high-priority issues logged"
+                    add(title to onProblemHistory)
+                }
+            }
+        }
+        if (alerts.isNotEmpty()) {
+            MotoCareSectionHeader("Needs attention")
+            alerts.forEach { (label, action) -> DashboardMetric(label, "View details", Icons.Outlined.ReportProblem, action) }
+        }
+        val latestFuel = state.fuel.segments.lastOrNull()
+        val gapAfterResult = state.latestFuelGapEnd?.let { latestFuel == null || it >= latestFuel.toEpochDay } == true
+        DashboardMetric(
+            label = "Fuel economy",
+            title = latestFuel?.let { "%.1f km/L".format(it.kilometresPerLitre) } ?: "Fuel economy",
+            detail = when {
+                latestFuel != null -> "Last full-tank result • ${LocalDate.ofEpochDay(latestFuel.toEpochDay).asDisplayDate()}" +
+                    (state.fuel.averageKmPerLitre?.let { "\nOverall average ${"%.1f km/L".format(it)}" } ?: "") +
+                    if (gapAfterResult) "\nMissing fill-ups since this result" else ""
+                gapAfterResult -> "Log two full tanks after the last gap to calculate economy."
+                else -> "Log two full tanks to calculate economy."
+            },
+            icon = Icons.Outlined.LocalGasStation,
+            onClick = onFuelHistory,
+        )
+        val next = state.nextSchedule
+        DashboardMetric(
+            label = "Next maintenance",
+            title = next?.schedule?.name ?: "Next maintenance",
+            detail = next?.let { "${it.assessment.status.name.replace('_', ' ')} • ${remainingText(it)}" }
+                ?: "Set a service interval to see what’s due.",
+            icon = Icons.Outlined.Build,
+            onClick = onMaintenance,
+        )
+        DashboardMetric(
+            label = "Recorded spending this month",
+            title = state.monthRunningCentavos.asPeso(),
+            detail = "Fuel ${state.monthFuelCentavos.asPeso()} • Parking ${state.monthParkingCentavos.asPeso()}" +
+                (state.monthParkingEstimateCentavos?.let { "\nParking estimate ${it.asPeso()} (separate)" } ?: ""),
+            icon = Icons.Outlined.Wallet,
+            onClick = onReports,
         )
         var showAllActions by remember { mutableStateOf(false) }
         val quickLogActions = listOf(
@@ -210,19 +268,12 @@ fun DashboardScreen(
                 )
             }
         }
-        MotoCareSectionHeader("Maintenance")
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            MetricCard("Needs attention", state.needsAttentionCount.toString(), Modifier.weight(1f))
-            MetricCard("Overdue", state.overdueCount.toString(), Modifier.weight(1f), state.overdueCount > 0)
+        TextButton(onClick = onParkingCatchUp) { Text("Catch up on parking") }
+        if (state.coverage != null || state.loan != null || state.registration != null ||
+            state.insurance != null || state.unresolvedProblems.isNotEmpty()
+        ) {
+            MotoCareSectionHeader("Coverage & ownership")
         }
-        state.nextSchedule?.let { row ->
-            StatusCard(
-                title = "Next: ${row.schedule.name}",
-                detail = remainingText(row),
-                status = row.assessment.status,
-            )
-        } ?: Text("Set intervals on your editable maintenance templates to see the next service.", style = MaterialTheme.typography.bodyMedium)
-        MotoCareSectionHeader("Coverage & ownership")
         state.coverage?.let {
             InfoCard("Free maintenance coverage", "${max(0, it.remainingDays)} days or ${"%,d".format(max(0, it.remainingKm))} km remaining — whichever comes first")
         }
@@ -233,19 +284,6 @@ fun DashboardScreen(
                     "\nPaid ${it.totalPaidCentavos.asPeso()} • rebates ${it.rebatesEarnedCentavos.asPeso()}",
             )
         }
-        InfoCard(
-            "This month",
-            "Fuel ${state.monthFuelCentavos.asPeso()} • Parking ${state.monthParkingCentavos.asPeso()} • Total ${state.cost.monthCentavos.asPeso()}" +
-                (state.cost.costPerKmCentavos?.let { "\nOwnership cost ${it.toLong().asPeso()}/km" } ?: ""),
-        )
-        InfoCard(
-            "Ownership costs",
-            "Today ${state.cost.todayCentavos.asPeso()} • Year ${state.cost.yearCentavos.asPeso()} • Total ${state.cost.totalCentavos.asPeso()}" +
-                (state.cost.costPerKmCentavos?.let { total ->
-                    "\nPer km ${total.toLong().asPeso()} • fuel ${state.cost.fuelCostPerKmCentavos?.toLong()?.asPeso() ?: "—"} • maintenance ${state.cost.maintenanceCostPerKmCentavos?.toLong()?.asPeso() ?: "—"}"
-                } ?: ""),
-        )
-        state.fuel.averageKmPerLitre?.let { InfoCard("Fuel economy", "${"%.1f".format(it)} km/L average") }
         state.registration?.expiryEpochDay?.let { InfoCard("Registration", "Expires ${LocalDate.ofEpochDay(it).asDisplayDate()}") }
         state.insurance?.expiryEpochDay?.let { InfoCard("Insurance", "Expires ${LocalDate.ofEpochDay(it).asDisplayDate()}") }
         if (state.unresolvedProblems.isNotEmpty()) {
@@ -291,7 +329,12 @@ fun DashboardScreen(
                     },
                 ) { Text(if (parkingSaving) "Adding…" else "Add parking") }
             },
-            dismissButton = { TextButton(enabled = !parkingSaving, onClick = { showParkingConfirmation = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(enabled = !parkingSaving, onClick = {
+                    showParkingConfirmation = false
+                    onParkingCatchUp()
+                }) { Text("Catch up") }
+            },
         )
     }
 }
@@ -466,11 +509,28 @@ private fun SheetAction(label: String, detail: String, icon: ImageVector, onClic
 }
 
 @Composable
-private fun MetricCard(label: String, value: String, modifier: Modifier, alert: Boolean = false) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = if (alert) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(label)
+private fun DashboardMetric(title: String, detail: String, icon: ImageVector, onClick: () -> Unit, label: String? = null) {
+    val colors = MaterialTheme.colorScheme
+    val container = when (icon) {
+        Icons.Outlined.ReportProblem -> colors.errorContainer
+        Icons.Outlined.LocalGasStation -> colors.tertiaryContainer
+        Icons.Outlined.Build -> colors.secondaryContainer
+        else -> colors.primaryContainer
+    }
+    val content = when (icon) {
+        Icons.Outlined.ReportProblem -> colors.onErrorContainer
+        Icons.Outlined.LocalGasStation -> colors.onTertiaryContainer
+        Icons.Outlined.Build -> colors.onSecondaryContainer
+        else -> colors.onPrimaryContainer
+    }
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = container, contentColor = content)) {
+        Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (label != null && label != title) Text(label, style = MaterialTheme.typography.labelMedium)
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(detail, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
@@ -485,28 +545,7 @@ private fun InfoCard(title: String, detail: String) {
     }
 }
 
-@Composable
-private fun StatusCard(title: String, detail: String, status: MaintenanceStatus) {
-    val statusColors = MaterialTheme.motoCareStatusColors
-    val (color, container) = when (status) {
-        MaintenanceStatus.GOOD -> statusColors.success to statusColors.successContainer
-        MaintenanceStatus.DUE_SOON -> statusColors.warning to statusColors.warningContainer
-        MaintenanceStatus.DUE -> MaterialTheme.colorScheme.tertiary to MaterialTheme.colorScheme.tertiaryContainer
-        MaintenanceStatus.OVERDUE -> MaterialTheme.colorScheme.error to MaterialTheme.colorScheme.errorContainer
-    }
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            MotoCareStatusPill(status.name.replace('_', ' '), color, container)
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
 private fun remainingText(row: ScheduleRow): String = listOfNotNull(
-    row.assessment.remainingKm?.let { "${"%,d".format(it)} km" },
-    row.assessment.remainingDays?.let { "$it days" },
+    row.assessment.remainingKm?.let { if (it < 0) "${"%,d".format(-it)} km overdue" else "${"%,d".format(it)} km left" },
+    row.assessment.remainingDays?.let { if (it < 0) "${-it} days overdue" else "$it days left" },
 ).joinToString(" or ").ifEmpty { "Interval not set" }

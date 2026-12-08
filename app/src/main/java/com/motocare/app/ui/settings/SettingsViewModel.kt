@@ -1,5 +1,7 @@
 package com.motocare.app.ui.settings
 
+import com.motocare.app.domain.usecase.DEFAULT_PARKING_CENTAVOS
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.motocare.app.data.local.entity.MotorcycleEntity
@@ -20,7 +22,7 @@ data class SettingsUiState(
     val theme: String = "SYSTEM",
     val notificationsEnabled: Boolean = false,
     val staleOdometerDays: Int = 14,
-    val defaultParkingCentavos: Long = 4_000,
+    val defaultParkingCentavos: Long = DEFAULT_PARKING_CENTAVOS,
     val defaultFuelPriceCentavos: Long = 7_000,
     val motorcycles: List<MotorcycleEntity> = emptyList(),
     val notificationDisabledMotorcycleIds: Set<Long> = emptySet(),

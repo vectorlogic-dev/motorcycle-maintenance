@@ -31,14 +31,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -56,8 +62,12 @@ import com.motocare.app.ui.components.MotoCareSummaryCard
 import com.motocare.app.ui.components.MotoCareDateField
 import com.motocare.app.ui.components.MotoCareDeleteDialog
 import com.motocare.app.ui.components.MotoCareRecordActions
+import com.motocare.app.ui.components.RecordSaveMessage
 import com.motocare.app.data.local.entity.ExpenseEntity
+import com.motocare.app.data.local.entity.ParkingEstimateEntity
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val expenseCategories = listOf("FUEL", "PARKING", "MAINTENANCE", "REPAIRS", "REGISTRATION", "INSURANCE", "ACCESSORIES", "LOAN_PAYMENT", "FINES", "OTHER")
 
@@ -67,9 +77,18 @@ fun ExpenseScreen(
     onBack: () -> Unit,
     onManageMotorcycles: () -> Unit,
     startWithAdd: Boolean = false,
+    startWithCatchUp: Boolean = false,
     viewModel: ExpenseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val catchUpSaving by viewModel.catchUpSave.uiState.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var catchUp by rememberSaveable { mutableStateOf(startWithCatchUp) }
+    var removeEstimate by remember { mutableStateOf<ParkingEstimateEntity?>(null) }
+    val existingParkingDates = remember(state.expenses) {
+        state.expenses.filter { it.category == "PARKING" }.map { LocalDate.ofEpochDay(it.dateEpochDay) }.toSet()
+    }
     var showAdd by remember { mutableStateOf(false) }
     var startAddHandled by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ExpenseEntity?>(null) }
@@ -82,6 +101,7 @@ fun ExpenseScreen(
         }
     }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = { TopAppBar(title = { Text("Expenses") }, navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") } }) },
         floatingActionButton = { if (state.motorcycle != null) FloatingActionButton({ showAdd = true }) { Icon(Icons.Outlined.Add, "Add expense") } },
     ) { padding ->
@@ -106,6 +126,16 @@ fun ExpenseScreen(
                     leadingIcon = { Icon(Icons.Outlined.LocalParking, contentDescription = null) },
                 )
                 TextButton(onClick = { showParkingDefault = true }) { Text("Change parking default") }
+                TextButton(onClick = { catchUp = true }) { Text("Catch up on parking") }
+            }
+            items(state.parkingEstimates, key = { "estimate-${it.monthEpochDay}" }) { estimate ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Parking estimate • ${LocalDate.ofEpochDay(estimate.monthEpochDay).format(DateTimeFormatter.ofPattern("MMMM yyyy"))}")
+                        Text("${estimate.days} days • ${estimate.totalCentavos.asPeso()}")
+                        TextButton(onClick = { removeEstimate = estimate }) { Text("Remove estimate") }
+                    }
+                }
             }
             if (state.expenses.isEmpty()) item {
                 MotoCareEmptyState(
@@ -133,6 +163,36 @@ fun ExpenseScreen(
             }
         }
         }
+    }
+    state.motorcycle?.takeIf { catchUp }?.let { bike -> key(bike.id) {
+        ParkingCatchUpDialog(
+            bike.name, state.defaultParkingCentavos, existingParkingDates, state.parkingEstimates, catchUpSaving.isSaving,
+            onDismiss = { catchUp = false },
+            onBatch = { dates, rate, makeDefault ->
+                viewModel.saveParkingBatch(dates, rate, makeDefault) { batch, defaultSaved ->
+                    catchUp = false
+                    scope.launch {
+                        val skipped = if (batch.skippedCount > 0) " • ${batch.skippedCount} skipped" else ""
+                        val defaultError = if (!defaultSaved) " • Default unchanged" else ""
+                        val result = snackbar.showSnackbar(
+                            "Saved ${batch.expenseIds.size} parking entries$skipped$defaultError",
+                            actionLabel = "Undo".takeIf { batch.expenseIds.isNotEmpty() },
+                        )
+                        if (result == SnackbarResult.ActionPerformed) viewModel.undoParkingBatch(batch)
+                    }
+                }
+            },
+            onEstimate = { month, days, rate -> viewModel.saveEstimate(month, days, rate) { catchUp = false } },
+        )
+    } }
+    RecordSaveMessage(catchUpSaving, viewModel.catchUpSave::dismissMessage, viewModel.catchUpSave::confirmCorrection)
+    removeEstimate?.let { estimate ->
+        MotoCareDeleteDialog(
+            title = "Remove parking estimate?",
+            detail = "Remove the ${estimate.totalCentavos.asPeso()} estimate for this month?",
+            onConfirm = { viewModel.deleteEstimate(estimate); removeEstimate = null },
+            onDismiss = { removeEstimate = null },
+        )
     }
     if (showAdd || editing != null) AddExpenseDialog(
         existing = editing,

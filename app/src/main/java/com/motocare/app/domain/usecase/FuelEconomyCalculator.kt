@@ -1,6 +1,7 @@
 package com.motocare.app.domain.usecase
 
 import com.motocare.app.data.local.entity.FuelEntryEntity
+import com.motocare.app.data.local.entity.FuelHistoryGapEntity
 import com.motocare.app.domain.model.FuelEntryEconomy
 import com.motocare.app.domain.model.FuelEconomySegment
 import com.motocare.app.domain.model.FuelSummary
@@ -9,7 +10,7 @@ import java.time.YearMonth
 import javax.inject.Inject
 
 class FuelEconomyCalculator @Inject constructor() {
-    fun calculate(entries: List<FuelEntryEntity>): FuelSummary {
+    fun calculate(entries: List<FuelEntryEntity>, gaps: List<FuelHistoryGapEntity> = emptyList()): FuelSummary {
         val sorted = entries.sortedWith(compareBy<FuelEntryEntity> { it.dateEpochDay }.thenBy { it.id })
         val segments = mutableListOf<FuelEconomySegment>()
         val economyByEntryId = mutableMapOf<Long, FuelEntryEconomy>()
@@ -21,6 +22,11 @@ class FuelEconomyCalculator @Inject constructor() {
             val interval = if (!current.fullTank) {
                 null
             } else if (previousIndex == null) {
+                previousFullIndex = index
+                null
+            } else if (gaps.any {
+                    it.startEpochDay <= current.dateEpochDay && it.endEpochDay >= sorted[previousIndex].dateEpochDay
+                }) {
                 previousFullIndex = index
                 null
             } else if (current.odometerKm == sorted[previousIndex].odometerKm) {

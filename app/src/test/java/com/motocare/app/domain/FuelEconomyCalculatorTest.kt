@@ -1,6 +1,7 @@
 package com.motocare.app.domain
 
 import com.motocare.app.data.local.entity.FuelEntryEntity
+import com.motocare.app.data.local.entity.FuelHistoryGapEntity
 import com.motocare.app.domain.usecase.FuelEconomyCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -87,6 +88,26 @@ class FuelEconomyCalculatorTest {
         assertEquals(1L, result.segments.single().fromEntryId)
         assertEquals(1.0, result.segments.single().litres, 0.001)
         assertEquals(50.0, result.averageKmPerLitre!!, 0.001)
+    }
+
+    @Test fun `economy resumes with two full tanks after a gap`() {
+        val entries = listOf(
+            fuel(1, 1_000, 2.0, true),
+            fuel(3, 1_100, 2.0, true),
+            fuel(10, 1_500, 2.0, true),
+            fuel(12, 1_600, 2.0, true),
+        )
+        val gap = FuelHistoryGapEntity(
+            motorcycleId = 1,
+            startEpochDay = LocalDate.of(2026, 7, 4).toEpochDay(),
+            endEpochDay = LocalDate.of(2026, 7, 9).toEpochDay(),
+        )
+
+        val summary = calculator.calculate(entries, listOf(gap))
+
+        assertEquals(listOf(3L, 12L), summary.segments.map { it.toEntryId })
+        assertNull(summary.economyByEntryId.getValue(10).interval)
+        assertEquals(50.0, summary.averageKmPerLitre!!, 0.001)
     }
 
     private fun fuel(day: Int, km: Long, litres: Double, full: Boolean) = FuelEntryEntity(

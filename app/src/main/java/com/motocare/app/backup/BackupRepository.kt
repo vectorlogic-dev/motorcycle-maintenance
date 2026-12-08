@@ -54,6 +54,8 @@ class BackupRepository @Inject constructor(
         "service_record_items",
         "expenses",
         "fuel_entries",
+        "parking_estimates",
+        "fuel_history_gaps",
         "loans",
         "loan_payments",
         "registration_records",
@@ -562,7 +564,7 @@ class BackupRepository @Inject constructor(
     private data class ValidatedPortable(val manifest: JSONObject, val data: JSONObject)
 
     private companion object {
-        const val CURRENT_SCHEMA_VERSION = 5
+        const val CURRENT_SCHEMA_VERSION = 6
         const val PORTABLE_FORMAT = "MotoCare portable backup"
         const val PORTABLE_VERSION = 1
         const val DATA_ENTRY = "data.json"
