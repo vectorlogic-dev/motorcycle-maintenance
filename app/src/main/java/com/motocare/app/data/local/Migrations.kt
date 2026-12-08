@@ -46,58 +46,7 @@ object Migrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE odometer_entries ADD COLUMN sourceType TEXT")
             db.execSQL("ALTER TABLE odometer_entries ADD COLUMN sourceId INTEGER")
-            db.execSQL(
-                """
-                UPDATE odometer_entries AS reading
-                SET sourceType = 'FUEL', sourceId = (
-                    SELECT fuel.id FROM fuel_entries AS fuel
-                    WHERE fuel.motorcycleId = reading.motorcycleId
-                      AND fuel.odometerKm = reading.readingKm
-                      AND fuel.dateEpochDay = reading.recordedEpochDay
-                    ORDER BY fuel.id DESC LIMIT 1
-                )
-                WHERE reading.note = 'Fuel entry'
-                  AND reading.id = (
-                      SELECT MAX(candidate.id) FROM odometer_entries AS candidate
-                      WHERE candidate.motorcycleId = reading.motorcycleId
-                        AND candidate.readingKm = reading.readingKm
-                        AND candidate.recordedEpochDay = reading.recordedEpochDay
-                        AND candidate.note = reading.note
-                  )
-                  AND 1 = (
-                      SELECT COUNT(*) FROM fuel_entries AS fuel
-                      WHERE fuel.motorcycleId = reading.motorcycleId
-                        AND fuel.odometerKm = reading.readingKm
-                        AND fuel.dateEpochDay = reading.recordedEpochDay
-                  )
-                """.trimIndent(),
-            )
-            db.execSQL(
-                """
-                UPDATE odometer_entries AS reading
-                SET sourceType = 'SERVICE', sourceId = (
-                    SELECT service.id FROM service_records AS service
-                    WHERE service.motorcycleId = reading.motorcycleId
-                      AND service.odometerKm = reading.readingKm
-                      AND service.serviceEpochDay = reading.recordedEpochDay
-                    ORDER BY service.id DESC LIMIT 1
-                )
-                WHERE reading.note = 'Service record'
-                  AND reading.id = (
-                      SELECT MAX(candidate.id) FROM odometer_entries AS candidate
-                      WHERE candidate.motorcycleId = reading.motorcycleId
-                        AND candidate.readingKm = reading.readingKm
-                        AND candidate.recordedEpochDay = reading.recordedEpochDay
-                        AND candidate.note = reading.note
-                  )
-                  AND 1 = (
-                      SELECT COUNT(*) FROM service_records AS service
-                      WHERE service.motorcycleId = reading.motorcycleId
-                        AND service.odometerKm = reading.readingKm
-                        AND service.serviceEpochDay = reading.recordedEpochDay
-                  )
-                """.trimIndent(),
-            )
+            // Legacy rows do not contain an identifier that proves their source.
             db.execSQL(
                 "CREATE UNIQUE INDEX IF NOT EXISTS index_odometer_entries_sourceType_sourceId " +
                     "ON odometer_entries (sourceType, sourceId)",

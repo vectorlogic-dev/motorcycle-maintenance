@@ -3,26 +3,37 @@ package com.motocare.app.data.repository
 import androidx.room.withTransaction
 import com.motocare.app.data.local.MotoCareDatabase
 import com.motocare.app.data.local.entity.AttachmentReferenceEntity
-import com.motocare.app.data.local.entity.OdometerEntryEntity
 import com.motocare.app.data.local.entity.ServiceRecordEntity
 import com.motocare.app.data.local.entity.ServiceRecordItemEntity
-import com.motocare.app.util.asStoredDateMillis
+import com.motocare.app.domain.model.OdometerValidation
+import com.motocare.app.domain.usecase.OdometerCalculator
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ServiceRepository @Inject constructor(private val database: MotoCareDatabase) {
+class ServiceRepository @Inject constructor(
+    private val database: MotoCareDatabase,
+    calculator: OdometerCalculator = OdometerCalculator(),
+) {
+    private val odometerHistory = GeneratedOdometerHistory(database, calculator)
+
     fun observe(motorcycleId: Long): Flow<List<ServiceRecordEntity>> = database.serviceDao().observeRecords(motorcycleId)
 
     suspend fun itemIds(serviceRecordId: Long): List<Long> = database.serviceDao().itemIds(serviceRecordId)
     suspend fun attachments(serviceRecordId: Long): List<AttachmentReferenceEntity> =
         database.attachmentDao().getForOwner("SERVICE_RECORD", serviceRecordId)
 
-    suspend fun add(record: ServiceRecordEntity, scheduleIds: Set<Long>, receiptUris: List<String>): Long =
+    suspend fun add(
+        record: ServiceRecordEntity,
+        scheduleIds: Set<Long>,
+        receiptUris: List<String>,
+        acceptedCorrection: OdometerValidation.CorrectionRequired? = null,
+    ): Long =
         database.withTransaction {
             val validScheduleIds = requireSchedulesForMotorcycle(scheduleIds, record.motorcycleId)
             val recordId = database.serviceDao().insert(record)
+            saveGeneratedReading(record, recordId, acceptedCorrection)
             if (validScheduleIds.isNotEmpty()) {
                 database.serviceDao().insertItems(validScheduleIds.map { ServiceRecordItemEntity(recordId, it) })
             }
@@ -44,18 +55,22 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
                     AttachmentReferenceEntity(ownerType = "SERVICE_RECORD", ownerId = recordId, uri = uri, mediaType = "image/*"),
                 )
             }
-            addGeneratedReading(record, recordId)
             syncCurrentOdometer(record.motorcycleId)
             recordId
         }
 
-    suspend fun update(record: ServiceRecordEntity, scheduleIds: Set<Long>, receiptUris: List<String>) =
+    suspend fun update(
+        record: ServiceRecordEntity,
+        scheduleIds: Set<Long>,
+        receiptUris: List<String>,
+        acceptedCorrection: OdometerValidation.CorrectionRequired? = null,
+    ) =
         database.withTransaction {
-            val old = database.serviceDao().getById(record.id) ?: return@withTransaction
+            val old = requireNotNull(database.serviceDao().getById(record.id)) { "Service record no longer exists." }
             require(old.motorcycleId == record.motorcycleId) { "A service record cannot be moved to another motorcycle." }
             val validScheduleIds = requireSchedulesForMotorcycle(scheduleIds, record.motorcycleId)
             val affectedSchedules = database.serviceDao().itemIds(record.id).toSet() + validScheduleIds
-            removeGeneratedReading(old)
+            saveGeneratedReading(record, record.id, acceptedCorrection)
             database.serviceDao().update(record)
             database.serviceDao().deleteItems(record.id)
             if (validScheduleIds.isNotEmpty()) {
@@ -69,13 +84,11 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
             }
             affectedSchedules.forEach { syncSchedule(it) }
             syncCurrentOdometer(record.motorcycleId)
-            addGeneratedReading(record, record.id)
-            syncCurrentOdometer(record.motorcycleId)
         }
 
     suspend fun delete(record: ServiceRecordEntity) = database.withTransaction {
         val scheduleIds = database.serviceDao().itemIds(record.id)
-        removeGeneratedReading(record)
+        database.odometerDao().deleteBySource(SOURCE_TYPE, record.id)
         database.attachmentDao().deleteForOwner("SERVICE_RECORD", record.id)
         database.serviceDao().delete(record)
         scheduleIds.forEach { syncSchedule(it) }
@@ -103,29 +116,14 @@ class ServiceRepository @Inject constructor(private val database: MotoCareDataba
         return valid
     }
 
-    private suspend fun removeGeneratedReading(record: ServiceRecordEntity) {
-        val deleted = database.odometerDao().deleteBySource(SOURCE_TYPE, record.id)
-        if (deleted == 0) {
-            database.odometerDao().deleteOneLegacyGenerated(
-                motorcycleId = record.motorcycleId,
-                readingKm = record.odometerKm,
-                recordedEpochDay = record.serviceEpochDay,
-                note = "Service record",
-            )
-        }
-    }
-
-    private suspend fun addGeneratedReading(record: ServiceRecordEntity, recordId: Long) {
-        database.odometerDao().insert(
-            OdometerEntryEntity(
-                motorcycleId = record.motorcycleId,
-                readingKm = record.odometerKm,
-                recordedAtEpochMillis = java.time.LocalDate.ofEpochDay(record.serviceEpochDay).asStoredDateMillis(),
-                recordedEpochDay = record.serviceEpochDay,
-                note = "Service record",
-                sourceType = SOURCE_TYPE,
-                sourceId = recordId,
-            ),
+    private suspend fun saveGeneratedReading(
+        record: ServiceRecordEntity,
+        recordId: Long,
+        acceptedCorrection: OdometerValidation.CorrectionRequired?,
+    ) {
+        odometerHistory.save(
+            record.motorcycleId, record.odometerKm, record.serviceEpochDay,
+            SOURCE_TYPE, recordId, "Service record", acceptedCorrection,
         )
     }
 

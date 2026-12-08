@@ -25,6 +25,9 @@ sealed interface OdometerValidation {
     data object NegativeReading : OdometerValidation
 }
 
+class OdometerCorrectionRequired(val conflict: OdometerValidation.CorrectionRequired) :
+    IllegalArgumentException("Odometer reading conflicts with existing history.")
+
 data class CoverageAssessment(
     val remainingDays: Long,
     val remainingKm: Long,
@@ -45,6 +48,11 @@ data class FuelEconomySegment(
     val costPerKmCentavos: Double,
 )
 
+data class FuelEntryEconomy(
+    val interval: FuelEconomySegment?,
+    val runningAverageKmPerLitre: Double?,
+)
+
 data class FuelSummary(
     val segments: List<FuelEconomySegment> = emptyList(),
     val averageKmPerLitre: Double? = null,
@@ -53,6 +61,7 @@ data class FuelSummary(
     val fuelCostPerKmCentavos: Double? = null,
     val monthlySpendingCentavos: Map<String, Long> = emptyMap(),
     val monthlyEconomyKmPerLitre: Map<String, Double> = emptyMap(),
+    val economyByEntryId: Map<Long, FuelEntryEconomy> = emptyMap(),
 )
 
 data class LoanSummary(

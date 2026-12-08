@@ -24,12 +24,18 @@ class OdometerCalculator @Inject constructor() {
         entries: List<OdometerEntryEntity>,
         correctionConfirmed: Boolean,
         zoneId: ZoneId = ZoneId.systemDefault(),
+        replacingEntryId: Long? = null,
     ): OdometerValidation {
         if (newReadingKm < 0) return OdometerValidation.NegativeReading
         val newDate = java.time.LocalDate.ofEpochDay(newEpochDay)
-        val dated = entries.sortedWith(compareBy<OdometerEntryEntity> { it.recordedDate(zoneId) }.thenBy { it.id })
-        val previous = dated.lastOrNull { it.recordedDate(zoneId) <= newDate }
-        val next = dated.firstOrNull { it.recordedDate(zoneId) > newDate }
+        val dated = entries.filterNot { it.id == replacingEntryId }
+            .sortedWith(compareBy<OdometerEntryEntity> { it.recordedDate(zoneId) }.thenBy { it.id })
+        val nextIndex = dated.indexOfFirst {
+            val date = it.recordedDate(zoneId)
+            date > newDate || (date == newDate && replacingEntryId != null && it.id > replacingEntryId)
+        }.let { if (it < 0) dated.size else it }
+        val previous = dated.getOrNull(nextIndex - 1)
+        val next = dated.getOrNull(nextIndex)
         val conflictsWithPrevious = previous?.readingKm?.let { newReadingKm < it } == true
         val conflictsWithNext = next?.readingKm?.let { newReadingKm > it } == true
         return if ((conflictsWithPrevious || conflictsWithNext) && !correctionConfirmed) {

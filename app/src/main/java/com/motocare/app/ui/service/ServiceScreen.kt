@@ -56,6 +56,7 @@ import com.motocare.app.ui.components.MotoCareNoMotorcycleState
 import com.motocare.app.ui.components.MotoCareDateField
 import com.motocare.app.ui.components.MotoCareOptionalDateField
 import com.motocare.app.ui.components.MotoCareDeleteDialog
+import com.motocare.app.ui.components.RecordSaveMessage
 import com.motocare.app.ui.components.MotoCareRecordActions
 import java.time.LocalDate
 
@@ -70,6 +71,7 @@ fun ServiceScreen(
     viewModel: ServiceViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val saveState by viewModel.recordSave.uiState.collectAsStateWithLifecycle()
     var showAdd by remember { mutableStateOf(false) }
     var startAddHandled by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<ServiceRecordEntity?>(null) }
@@ -139,11 +141,14 @@ fun ServiceScreen(
         initialReceiptUris = if (editing == null) emptyList() else editingReceiptUris,
         currentKm = state.motorcycle?.currentOdometerKm ?: 0,
         schedules = state.schedules,
+        isSaving = saveState.isSaving,
         onDismiss = {
-            showAdd = false
-            editing = null
-            editingItemIds = emptySet()
-            editingReceiptUris = emptyList()
+            if (!saveState.isSaving) {
+                showAdd = false
+                editing = null
+                editingItemIds = emptySet()
+                editingReceiptUris = emptyList()
+            }
         },
         onSave = { input ->
             val existing = editing
@@ -161,6 +166,7 @@ fun ServiceScreen(
             }
         },
     )
+    RecordSaveMessage(saveState, viewModel.recordSave::dismissMessage, viewModel.recordSave::confirmCorrection)
     deleteTarget?.let { record ->
         MotoCareDeleteDialog(
             title = "Delete service record?",
@@ -178,6 +184,7 @@ private fun AddServiceDialog(
     initialReceiptUris: List<String>,
     currentKm: Long,
     schedules: List<MaintenanceScheduleEntity>,
+    isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (ServiceInput) -> Unit,
 ) {
@@ -252,14 +259,14 @@ private fun AddServiceDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = km.toLongOrNull()?.let { it >= 0 } == true &&
+                enabled = !isSaving && km.toLongOrNull()?.let { it >= 0 } == true &&
                     labour.isBlankOrValidMoney() &&
                     parts.isBlankOrValidMoney() &&
                     (nextKm.isBlank() || nextKm.toLongOrNull() != null),
                 onClick = { onSave(ServiceInput(date.toString(), km, selected, mechanic, labour, parts, replaced, notes, receipts, nextDate?.toString().orEmpty(), nextKm)) },
             ) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") } },
     )
 }
 

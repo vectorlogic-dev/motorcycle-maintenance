@@ -9,6 +9,7 @@ import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.PreferencesRepository
 import com.motocare.app.domain.model.FuelSummary
 import com.motocare.app.domain.usecase.FuelEconomyCalculator
+import com.motocare.app.ui.components.RecordSaveController
 import com.motocare.app.util.toCentavosOrNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -47,11 +49,14 @@ class FuelViewModel @Inject constructor(
     private val repository: FuelRepository,
     calculator: FuelEconomyCalculator,
 ) : ViewModel() {
+    internal val recordSave = RecordSaveController(viewModelScope)
     private val selected = combine(motorcycles.activeMotorcycles, preferences.selectedMotorcycleId) { bikes, id ->
         bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull()
     }
-    private val entries = selected.flatMapLatest { it?.let { bike -> repository.observe(bike.id) } ?: flowOf(emptyList()) }
-    val uiState = combine(selected, entries, preferences.defaultFuelPriceCentavos) { bike, fills, price ->
+    private val selectedFuelHistory = selected.flatMapLatest { bike ->
+        if (bike == null) flowOf(null to emptyList()) else repository.observe(bike.id).map { bike to it }
+    }
+    val uiState = combine(selectedFuelHistory, preferences.defaultFuelPriceCentavos) { (bike, fills), price ->
         FuelUiState(bike, fills, calculator.calculate(fills), price, isLoading = false)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FuelUiState())
 
@@ -63,9 +68,9 @@ class FuelViewModel @Inject constructor(
         val bike = uiState.value.motorcycle ?: return
         val date = runCatching { LocalDate.parse(input.date) }.getOrNull() ?: return
         val odometer = input.odometerKm.toLongOrNull() ?: return
-        val litres = input.litres.toDoubleOrNull()?.takeIf { it > 0 } ?: return
-        val price = input.pricePerLitre.toCentavosOrNull() ?: return
-        viewModelScope.launch {
+        val litres = input.litres.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 } ?: return
+        val price = input.pricePerLitre.toCentavosOrNull()?.takeIf { it > 0 } ?: return
+        recordSave.save(onSaved) { acceptedCorrection ->
             repository.save(
                 (existing ?: FuelEntryEntity(
                     motorcycleId = bike.id,
@@ -81,8 +86,8 @@ class FuelViewModel @Inject constructor(
                     station = input.station.trim(),
                     notes = input.notes.trim(),
                 ),
+                acceptedCorrection,
             )
-            onSaved()
         }
     }
 

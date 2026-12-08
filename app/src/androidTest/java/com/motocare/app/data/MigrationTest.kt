@@ -108,7 +108,7 @@ class MigrationTest {
     }
 
     @Test
-    fun migrate4To5_linksGeneratedReadingsAndProtectsRepairRelationships() {
+    fun migrate4To5_preservesUnlinkedReadingsAndProtectsRepairRelationships() {
         val databaseName = "migration-test-4-5"
         helper.createDatabase(databaseName, 4).apply {
             execSQL(
@@ -160,11 +160,12 @@ class MigrationTest {
                 assertEquals(1L, cursor.getLong(0))
                 assertEquals(true, cursor.isNull(1))
                 cursor.moveToNext()
-                assertEquals("FUEL", cursor.getString(1))
-                assertEquals(20L, cursor.getLong(2))
+                assertEquals(2L, cursor.getLong(0))
+                assertEquals(true, cursor.isNull(1))
                 cursor.moveToNext()
-                assertEquals("SERVICE", cursor.getString(1))
-                assertEquals(10L, cursor.getLong(2))
+                assertEquals(3L, cursor.getLong(0))
+                assertEquals(true, cursor.isNull(1))
+                assertEquals(true, cursor.isNull(2))
             }
             db.query("SELECT serviceRecordId FROM problem_logs WHERE id=30").use { cursor ->
                 cursor.moveToFirst()

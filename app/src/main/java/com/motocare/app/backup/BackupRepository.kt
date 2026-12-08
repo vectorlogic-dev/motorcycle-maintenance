@@ -299,34 +299,8 @@ class BackupRepository @Inject constructor(
                 if (!row.has("sourceType")) row.put("sourceType", JSONObject.NULL)
                 if (!row.has("sourceId")) row.put("sourceId", JSONObject.NULL)
             }
-            backfillGeneratedOdometerSources(data, odometerRows)
             normalizeLegacyProblemLinks(data)
         }
-    }
-
-    private fun backfillGeneratedOdometerSources(data: JSONObject, odometerRows: List<JSONObject>) {
-        fun linkUniqueSources(table: String, note: String, sourceType: String, dateColumn: String) {
-            val sources = data.optJSONArray(table)?.objects()?.toList().orEmpty()
-            sources.groupBy { source ->
-                Triple(source.optLong("motorcycleId"), source.optLong(dateColumn), source.optLong("odometerKm"))
-            }.filterValues { it.size == 1 }.forEach { (key, matches) ->
-                odometerRows
-                    .filter { row ->
-                        row.isNull("sourceType") &&
-                            row.optString("note") == note &&
-                            row.optLong("motorcycleId") == key.first &&
-                            row.optLong("recordedEpochDay") == key.second &&
-                            row.optLong("readingKm") == key.third
-                    }
-                    .maxByOrNull { it.optLong("id") }
-                    ?.apply {
-                        put("sourceType", sourceType)
-                        put("sourceId", matches.single().getLong("id"))
-                    }
-            }
-        }
-        linkUniqueSources("fuel_entries", "Fuel entry", "FUEL", "dateEpochDay")
-        linkUniqueSources("service_records", "Service record", "SERVICE", "serviceEpochDay")
     }
 
     private fun normalizeLegacyProblemLinks(data: JSONObject) {

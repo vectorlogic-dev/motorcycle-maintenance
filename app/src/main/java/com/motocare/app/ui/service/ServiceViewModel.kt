@@ -9,6 +9,7 @@ import com.motocare.app.data.repository.MaintenanceRepository
 import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.PreferencesRepository
 import com.motocare.app.data.repository.ServiceRepository
+import com.motocare.app.ui.components.RecordSaveController
 import com.motocare.app.util.toCentavosOrNull
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -50,6 +51,7 @@ class ServiceViewModel @Inject constructor(
     maintenance: MaintenanceRepository,
     private val repository: ServiceRepository,
 ) : ViewModel() {
+    internal val recordSave = RecordSaveController(viewModelScope)
     private val selected = combine(motorcycles.activeMotorcycles, preferences.selectedMotorcycleId) { bikes, id ->
         bikes.firstOrNull { it.id == id } ?: bikes.firstOrNull()
     }
@@ -78,9 +80,8 @@ class ServiceViewModel @Inject constructor(
             nextRecommendedEpochDay = input.nextDate.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it).toEpochDay() }.getOrNull() },
             nextRecommendedOdometerKm = input.nextOdometerKm.toLongOrNull(),
         )
-        viewModelScope.launch {
-            repository.add(record, input.scheduleIds, input.receiptUris)
-            onSaved()
+        recordSave.save(onSaved) { acceptedCorrection ->
+            repository.add(record, input.scheduleIds, input.receiptUris, acceptedCorrection)
         }
     }
 
@@ -102,7 +103,9 @@ class ServiceViewModel @Inject constructor(
             nextRecommendedEpochDay = input.nextDate.takeIf { it.isNotBlank() }?.let { LocalDate.parse(it).toEpochDay() },
             nextRecommendedOdometerKm = input.nextOdometerKm.toLongOrNull(),
         )
-        viewModelScope.launch { repository.update(record, input.scheduleIds, input.receiptUris); onSaved() }
+        recordSave.save(onSaved) { acceptedCorrection ->
+            repository.update(record, input.scheduleIds, input.receiptUris, acceptedCorrection)
+        }
     }
 
     fun loadEditData(recordId: Long, onLoaded: (Set<Long>, List<String>) -> Unit) = viewModelScope.launch {

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.0.7 - 2026-12-09
+
+- Show the running fuel economy on each fill and the interval result when a full tank closes it.
+- Ask whether the tank was filled to full or partially filled. Count top-ups before the odometer advances in the next completed interval.
+- Ask riders to review or confirm conflicting odometer readings when adding or editing fuel and service records.
+- Preserve older odometer readings when a fuel or service record has no stored reading link.
+
 ## 1.0.6 - 2026-08-12
 
 - Linked fuel and service odometer readings to their source records so editing or deleting one cannot remove matching manual history

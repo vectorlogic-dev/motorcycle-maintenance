@@ -1,6 +1,7 @@
 package com.motocare.app.domain.usecase
 
 import com.motocare.app.data.local.entity.FuelEntryEntity
+import com.motocare.app.domain.model.FuelEntryEconomy
 import com.motocare.app.domain.model.FuelEconomySegment
 import com.motocare.app.domain.model.FuelSummary
 import java.time.LocalDate
@@ -11,33 +12,34 @@ class FuelEconomyCalculator @Inject constructor() {
     fun calculate(entries: List<FuelEntryEntity>): FuelSummary {
         val sorted = entries.sortedWith(compareBy<FuelEntryEntity> { it.dateEpochDay }.thenBy { it.id })
         val segments = mutableListOf<FuelEconomySegment>()
+        val economyByEntryId = mutableMapOf<Long, FuelEntryEconomy>()
         var previousFullIndex: Int? = null
+        var totalDistance = 0L
+        var totalLitres = 0.0
         sorted.forEachIndexed { index, current ->
-            if (!current.fullTank) return@forEachIndexed
-            previousFullIndex?.let { previousIndex ->
-                val previous = sorted[previousIndex]
-                val distance = current.odometerKm - previous.odometerKm
-                val intervalEntries = sorted.subList(previousIndex + 1, index + 1)
-                val litres = intervalEntries.sumOf { it.litres }
-                val cost = intervalEntries.sumOf { it.totalCostCentavos }
-                if (distance > 0 && litres > 0.0) {
-                    segments += FuelEconomySegment(
-                        fromEntryId = previous.id,
-                        toEntryId = current.id,
-                        fromEpochDay = previous.dateEpochDay,
-                        toEpochDay = current.dateEpochDay,
-                        fromOdometerKm = previous.odometerKm,
-                        toOdometerKm = current.odometerKm,
-                        litres = litres,
-                        kilometresPerLitre = distance / litres,
-                        costPerKmCentavos = cost.toDouble() / distance,
-                    )
-                }
+            val previousIndex = previousFullIndex
+            val interval = if (!current.fullTank) {
+                null
+            } else if (previousIndex == null) {
+                previousFullIndex = index
+                null
+            } else if (current.odometerKm == sorted[previousIndex].odometerKm) {
+                // Keep this top-up in the open interval until the odometer advances.
+                null
+            } else {
+                previousFullIndex = index
+                calculateInterval(sorted, previousIndex, index)
             }
-            previousFullIndex = index
+            if (interval != null) {
+                segments += interval
+                totalDistance += interval.toOdometerKm - interval.fromOdometerKm
+                totalLitres += interval.litres
+            }
+            economyByEntryId[current.id] = FuelEntryEconomy(
+                interval = interval,
+                runningAverageKmPerLitre = if (totalLitres > 0) totalDistance / totalLitres else null,
+            )
         }
-        val totalDistance = segments.sumOf { it.toOdometerKm - it.fromOdometerKm }
-        val totalLitres = segments.sumOf { it.litres }
         val monthly = entries.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.dateEpochDay)).toString() }
             .mapValues { (_, values) -> values.sumOf { it.totalCostCentavos } }
         val monthlyEconomy = segments.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.toEpochDay)).toString() }
@@ -56,6 +58,32 @@ class FuelEconomyCalculator @Inject constructor() {
             } else null,
             monthlySpendingCentavos = monthly,
             monthlyEconomyKmPerLitre = monthlyEconomy,
+            economyByEntryId = economyByEntryId,
+        )
+    }
+
+    private fun calculateInterval(
+        entries: List<FuelEntryEntity>,
+        previousIndex: Int,
+        currentIndex: Int,
+    ): FuelEconomySegment? {
+        val previous = entries[previousIndex]
+        val current = entries[currentIndex]
+        val distance = current.odometerKm - previous.odometerKm
+        val intervalEntries = entries.subList(previousIndex + 1, currentIndex + 1)
+        val litres = intervalEntries.sumOf { it.litres }
+        if (distance <= 0 || !litres.isFinite() || litres <= 0) return null
+        val cost = intervalEntries.sumOf { it.totalCostCentavos }
+        return FuelEconomySegment(
+            fromEntryId = previous.id,
+            toEntryId = current.id,
+            fromEpochDay = previous.dateEpochDay,
+            toEpochDay = current.dateEpochDay,
+            fromOdometerKm = previous.odometerKm,
+            toOdometerKm = current.odometerKm,
+            litres = litres,
+            kilometresPerLitre = distance / litres,
+            costPerKmCentavos = cost.toDouble() / distance,
         )
     }
 }

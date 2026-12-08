@@ -22,6 +22,7 @@ import com.motocare.app.data.repository.ServiceRepository
 import com.motocare.app.data.repository.MotorcycleRepository
 import com.motocare.app.data.repository.OdometerRepository
 import com.motocare.app.domain.model.OdometerValidation
+import com.motocare.app.domain.model.OdometerCorrectionRequired
 import com.motocare.app.domain.usecase.OdometerCalculator
 import com.motocare.app.domain.usecase.StarterMaintenanceScheduleFactory
 import kotlinx.coroutines.flow.first
@@ -347,6 +348,79 @@ class RepositoryOperationsTest {
     }
 
     @Test
+    fun generatedReadings_requireCorrectionBeforeSavingFuelOrService() = runTest {
+        val bikeId = repository.add(
+            MotorcycleEntity(name = "Daily", manufacturer = "Honda", model = "Click", initialOdometerKm = 1, currentOdometerKm = 1),
+        )
+        val odometer = OdometerRepository(database, OdometerCalculator())
+        odometer.addReading(bikeId, 100, 21_000, "", false)
+        odometer.addReading(bikeId, 200, 21_002, "", false)
+        val fuel = FuelRepository(database)
+        val entry = FuelEntryEntity(
+            motorcycleId = bikeId, dateEpochDay = 21_001, odometerKm = 250, litres = 2.0,
+            pricePerLitreCentavos = 6_000, totalCostCentavos = 12_000, fullTank = true,
+        )
+
+        val conflict = runCatching { fuel.save(entry) }.exceptionOrNull() as OdometerCorrectionRequired
+        assertEquals(OdometerValidation.CorrectionRequired(100, 200), conflict.conflict)
+        assertTrue(fuel.observe(bikeId).first().isEmpty())
+        assertEquals(2, database.odometerDao().getForMotorcycle(bikeId).size)
+        val fuelId = fuel.save(entry, conflict.conflict)
+        val reading = requireNotNull(database.odometerDao().getBySource("FUEL", fuelId))
+        assertTrue(reading.isCorrection)
+        fuel.save(entry.copy(id = fuelId, odometerKm = 150))
+        val updated = requireNotNull(database.odometerDao().getBySource("FUEL", fuelId))
+        assertEquals(reading.id, updated.id)
+        assertEquals(false, updated.isCorrection)
+
+        val services = ServiceRepository(database)
+        val service = ServiceRecordEntity(motorcycleId = bikeId, serviceEpochDay = 21_001, odometerKm = 160)
+        val scheduleId = database.maintenanceDao().insert(MaintenanceScheduleEntity(motorcycleId = bikeId, name = "Oil"))
+        val serviceId = services.add(service, setOf(scheduleId), emptyList())
+        val linked = requireNotNull(database.odometerDao().getBySource("SERVICE", serviceId))
+        val edit = service.copy(id = serviceId, odometerKm = 140)
+        val editConflict = runCatching {
+            services.update(edit, setOf(scheduleId), emptyList())
+        }.exceptionOrNull() as OdometerCorrectionRequired
+        assertEquals(OdometerValidation.CorrectionRequired(150, 200), editConflict.conflict)
+        assertEquals(160L, services.observe(bikeId).first().single().odometerKm)
+        assertEquals(160L, database.maintenanceDao().getById(scheduleId)?.lastServiceOdometerKm)
+        services.update(edit, setOf(scheduleId), emptyList(), editConflict.conflict)
+        val corrected = requireNotNull(database.odometerDao().getBySource("SERVICE", serviceId))
+        assertEquals(linked.id, corrected.id)
+        assertTrue(corrected.isCorrection)
+    }
+
+    @Test
+    fun legacyFuelAndServiceChanges_preserveUnlinkedReadings() = runTest {
+        val bikeId = repository.add(
+            MotorcycleEntity(name = "Daily", manufacturer = "Honda", model = "Click", initialOdometerKm = 1, currentOdometerKm = 1),
+        )
+        val manualFuelId = database.odometerDao().insert(
+            OdometerEntryEntity(motorcycleId = bikeId, readingKm = 100, recordedAtEpochMillis = 0, recordedEpochDay = 21_000, note = "Fuel entry"),
+        )
+        val manualServiceId = database.odometerDao().insert(
+            OdometerEntryEntity(motorcycleId = bikeId, readingKm = 120, recordedAtEpochMillis = 0, recordedEpochDay = 21_001, note = "Service record"),
+        )
+        val entry = FuelEntryEntity(
+            motorcycleId = bikeId, dateEpochDay = 21_000, odometerKm = 100, litres = 2.0,
+            pricePerLitreCentavos = 6_000, totalCostCentavos = 12_000, fullTank = true,
+        )
+        val fuelId = database.fuelDao().insert(entry)
+        val service = ServiceRecordEntity(motorcycleId = bikeId, serviceEpochDay = 21_001, odometerKm = 120)
+        val serviceId = database.serviceDao().insert(service)
+        val fuel = FuelRepository(database)
+        val services = ServiceRepository(database)
+
+        fuel.delete(entry.copy(id = fuelId))
+        val edited = service.copy(id = serviceId, odometerKm = 130)
+        services.update(edited, emptySet(), emptyList())
+        services.delete(edited)
+
+        assertEquals(listOf(manualFuelId, manualServiceId), database.odometerDao().getForMotorcycle(bikeId).map { it.id })
+    }
+
+    @Test
     fun problemRepository_preservesMediaAndValidatesLinkedRepair() = runTest {
         val motorcycleId = repository.add(
             MotorcycleEntity(
@@ -554,7 +628,7 @@ class RepositoryOperationsTest {
     }
 
     @Test
-    fun backupRestore_upgradesVersionFourGeneratedHistoryAndRepairLinks() = runTest {
+    fun backupRestore_preservesVersionFourHistoryAndRepairLinks() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val motorcycleId = repository.add(
             MotorcycleEntity(
@@ -595,8 +669,9 @@ class RepositoryOperationsTest {
 
             backups.restoreJsonText(legacy.toString())
 
-            assertNotNull(database.odometerDao().getBySource("FUEL", fuelId))
-            assertNotNull(database.odometerDao().getBySource("SERVICE", serviceId))
+            assertEquals(null, database.odometerDao().getBySource("FUEL", fuelId))
+            assertEquals(null, database.odometerDao().getBySource("SERVICE", serviceId))
+            assertEquals(listOf(100L, 110L), database.odometerDao().getForMotorcycle(motorcycleId).map { it.readingKm })
             assertEquals(serviceId, ProblemRepository(database).observe(motorcycleId).first().single { it.id == problemId }.serviceRecordId)
         } finally {
             file.delete()
